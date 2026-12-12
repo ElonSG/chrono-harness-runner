@@ -189,6 +189,7 @@
         "crates/runner-tests/tests/verified_fixture.rs",
         "crates/runner-tests/tests/support/cli_child.rs",
         "crates/runner-tests/tests/support/isolated_capability.rs",
+        "crates/runner-tests/tests/support/native_executable.rs",
         "crates/test-process/src/lib.rs",
         "crates/runner-tests/tests/protocol_v1.rs",
         "crates/runner-tests/tests/retention.rs"

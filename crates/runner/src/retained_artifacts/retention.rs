@@ -450,6 +450,8 @@ struct Transaction {
     schema: String,
     key: String,
     directory_identity: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    volume_attachment: Option<String>,
     lease_id: String,
     phase: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -476,9 +478,161 @@ impl RoundClock {
         }
     }
 }
+#[cfg(all(not(verus_keep_ghost), not(target_os = "macos")))]
+fn volume_attachment(_: &Path) -> Result<Option<String>, String> {
+    Ok(None)
+}
+
+// A detached APFS image can return as a byte-for-byte copy with the same
+// st_dev, UUID and file IDs. An I/O Registry ID is unique only within a boot.
+// Use it solely to veto reuse, never to replace the physical lease checks.
+#[cfg(all(not(verus_keep_ghost), target_os = "macos"))]
+fn volume_attachment(directory: &Path) -> Result<Option<String>, String> {
+    use std::ffi::{CStr, c_char, c_void};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(directory)
+        .map_err(|e| e.to_string())?;
+    let fd = file.as_raw_fd();
+    let mut fs_info = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: the open directory pins the mount and fstatfs initializes its result on success.
+    if unsafe { libc::fstatfs(fd, fs_info.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let fs_info = unsafe { fs_info.assume_init() };
+    if fs_info.f_flags & libc::MNT_ROOTFS as u32 != 0
+        || !fs_info
+            .f_fstypename
+            .iter()
+            .map(|c| *c as u8)
+            .take(5)
+            .eq(b"apfs\0".iter().copied())
+    {
+        return Ok(None);
+    }
+    // Darwin sys/attr.h and sys/mount.h. The boot Data volume uses the
+    // existing identity contract; its registry entry changes on every reboot.
+    const ATTR_VOL_MOUNTEXTFLAGS: u32 = 0x0008_0000;
+    const MNT_EXT_ROOT_DATA_VOL: u32 = 1;
+    let mut attrs = libc::attrlist {
+        bitmapcount: 5,
+        reserved: 0,
+        commonattr: 0,
+        volattr: 0x8000_0000 | ATTR_VOL_MOUNTEXTFLAGS,
+        dirattr: 0,
+        fileattr: 0,
+        forkattr: 0,
+    };
+    let mut flags = [0u32; 2];
+    // SAFETY: one fixed-size volume attribute after the 32-bit length header.
+    if unsafe {
+        libc::fgetattrlist(
+            fd,
+            (&mut attrs as *mut libc::attrlist).cast(),
+            flags.as_mut_ptr().cast(),
+            8,
+            0,
+        )
+    } != 0
+    {
+        return Err(format!(
+            "retention volume flags: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    if flags[0] != 8 {
+        return Err("retention volume flags unavailable".into());
+    }
+    if flags[1] & MNT_EXT_ROOT_DATA_VOL != 0 {
+        return Ok(None);
+    }
+    // Linking IOKit at startup loads CoreFoundation, which adds
+    // __CF_USER_TEXT_ENCODING even to unrelated commands with an empty env.
+    struct MediaApi {
+        matching: unsafe extern "C" fn(u32, u32, *const c_char) -> *mut c_void,
+        service: unsafe extern "C" fn(u32, *mut c_void) -> u32,
+        entry_id: unsafe extern "C" fn(u32, *mut u64) -> i32,
+        release: unsafe extern "C" fn(u32) -> i32,
+    }
+    static API: std::sync::OnceLock<Result<MediaApi, &'static str>> = std::sync::OnceLock::new();
+    // SAFETY: load only the system framework, use the signatures in IOKitLib.h,
+    // and retain one handle for the lifetime of these four function pointers.
+    let api = API
+        .get_or_init(|| unsafe {
+            let framework = libc::dlopen(
+                c"/System/Library/Frameworks/IOKit.framework/IOKit".as_ptr(),
+                libc::RTLD_LOCAL | libc::RTLD_NOW,
+            );
+            if framework.is_null() {
+                return Err("retention IOKit unavailable");
+            }
+            let symbol = |name: &CStr| {
+                let addr = libc::dlsym(framework, name.as_ptr());
+                if addr.is_null() {
+                    Err("retention IOKit symbol unavailable")
+                } else {
+                    Ok(addr)
+                }
+            };
+            Ok(MediaApi {
+                matching: std::mem::transmute(symbol(c"IOBSDNameMatching")?),
+                service: std::mem::transmute(symbol(c"IOServiceGetMatchingService")?),
+                entry_id: std::mem::transmute(symbol(c"IORegistryEntryGetRegistryEntryID")?),
+                release: std::mem::transmute(symbol(c"IOObjectRelease")?),
+            })
+        })
+        .as_ref()
+        .map_err(|err| err.to_string())?;
+    let source: Vec<u8> = fs_info.f_mntfromname.iter().map(|v| *v as u8).collect();
+    let device = source
+        .strip_prefix(b"/dev/")
+        .and_then(|s| CStr::from_bytes_until_nul(s).ok())
+        .ok_or("retention APFS device unavailable")?;
+    let mut boot = [0u8; 64];
+    let mut n = boot.len();
+    // SAFETY: read-only sysctl into a bounded buffer with an in/out length.
+    if unsafe {
+        libc::sysctlbyname(
+            c"kern.bootsessionuuid".as_ptr(),
+            boot.as_mut_ptr().cast(),
+            &mut n,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+        || !(36..=37).contains(&n)
+    {
+        return Err("retention boot session unavailable".into());
+    }
+    // SAFETY: the C string is alive during matching. The matching call consumes
+    // the dictionary. Release the acquired service even if the ID query fails.
+    let mut id = 0;
+    unsafe {
+        let matching = (api.matching)(0, 0, device.as_ptr());
+        if matching.is_null() {
+            return Err("retention volume match unavailable".into());
+        }
+        let service = (api.service)(0, matching);
+        if service == 0 {
+            return Err("retention volume service unavailable".into());
+        }
+        let result = (api.entry_id)(service, &mut id);
+        (api.release)(service);
+        if result != 0 || id == 0 {
+            return Err("retention volume attachment unavailable".into());
+        }
+    }
+    boot[36..44].copy_from_slice(&id.to_le_bytes());
+    Ok(Some(sha256(&boot[..44])))
+}
+
 #[cfg(not(verus_keep_ghost))]
 pub struct Inventory {
     root: PathBuf,
+    volume_attachment: Option<String>,
     policy: Policy,
     policy_bytes: Vec<u8>,
     policy_from_disk: bool,
@@ -730,6 +884,7 @@ impl Inventory {
         }
         let directory = no_symlink_parents(root, STATE)?;
         fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+        let volume_attachment = volume_attachment(&directory)?;
         if directory.join("inventory.json").exists() {
             return Err(
                 "aggregate output retention requires explicit owner cutover; originals preserved"
@@ -742,6 +897,7 @@ impl Inventory {
         }
         Ok(Some(Self {
             root: root.into(),
+            volume_attachment,
             policy,
             policy_bytes: bytes,
             policy_from_disk,
@@ -768,6 +924,11 @@ impl Inventory {
     fn stable(&self, gate: &impl Exclusion) -> Result<(), String> {
         self.charge_metadata(self.policy_bytes.len() as u64)?;
         gate.verify()?;
+        if self.volume_attachment.is_some()
+            && volume_attachment(&self.directory)? != self.volume_attachment
+        {
+            return Err("retention volume attachment changed; preserve outputs".into());
+        }
         let policy = no_symlink_parents(&self.root, POLICY_PATH)?;
         let current = if self.policy_from_disk {
             fs::read(policy).map_err(|e| e.to_string())? == self.policy_bytes
@@ -989,6 +1150,11 @@ impl Inventory {
                 return Err("removal path identity capacity".into());
             }
         }
+        if record.volume_attachment != self.volume_attachment {
+            return Err(
+                "retention transaction volume_attachment changed; preserve capability".into(),
+            );
+        }
         if record.schema != "chrono-output-transaction/v1"
             || record.key != key
             || record.directory_identity != identity(&self.directory)?
@@ -1067,6 +1233,7 @@ impl Inventory {
                     schema: "chrono-output-transaction/v1".into(),
                     key: key.clone(),
                     directory_identity: identity(&self.directory)?,
+                    volume_attachment: self.volume_attachment.clone(),
                     lease_id: String::new(),
                     phase: "reserving".into(),
                     paths: paths.into(),
@@ -3017,9 +3184,28 @@ impl Inventory {
         elapsed: Duration,
     ) -> Result<Value, String> {
         self.validate_originals(originals)?;
+        self.fixed_round_at(observed, Some(originals), elapsed)
+    }
+    /// Exercise global discovery at a fixed point in the round's time budget.
+    #[cfg(feature = "retention-test")]
+    #[doc(hidden)]
+    pub fn maintain_with_elapsed_at(
+        &self,
+        observed: u64,
+        elapsed: Duration,
+    ) -> Result<Value, String> {
+        self.fixed_round_at(observed, None, elapsed)
+    }
+    #[cfg(feature = "retention-test")]
+    fn fixed_round_at(
+        &self,
+        observed: u64,
+        originals: Option<&[String]>,
+        elapsed: Duration,
+    ) -> Result<Value, String> {
         self.with_round_budget(|| {
             self.round_began.set(Some(RoundClock::Fixed(elapsed)));
-            self.partition_round(observed, Some(originals))
+            self.partition_round(observed, originals)
         })
     }
     fn maintain_round(&self, observed: u64, originals: Option<&[String]>) -> Result<Value, String> {
