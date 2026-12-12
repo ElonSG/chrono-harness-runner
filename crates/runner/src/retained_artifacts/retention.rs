@@ -491,13 +491,6 @@ fn volume_attachment(directory: &Path) -> Result<Option<String>, String> {
     use std::ffi::{CStr, c_char, c_void};
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
-    #[link(name = "IOKit", kind = "framework")]
-    unsafe extern "C" {
-        fn IOBSDNameMatching(port: u32, options: u32, name: *const c_char) -> *mut c_void;
-        fn IOServiceGetMatchingService(port: u32, matching: *mut c_void) -> u32;
-        fn IORegistryEntryGetRegistryEntryID(entry: u32, id: *mut u64) -> i32;
-        fn IOObjectRelease(object: u32) -> i32;
-    }
     let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
@@ -556,6 +549,43 @@ fn volume_attachment(directory: &Path) -> Result<Option<String>, String> {
     if flags[1] & MNT_EXT_ROOT_DATA_VOL != 0 {
         return Ok(None);
     }
+    // Linking IOKit at startup loads CoreFoundation, which adds
+    // __CF_USER_TEXT_ENCODING even to unrelated commands with an empty env.
+    struct MediaApi {
+        matching: unsafe extern "C" fn(u32, u32, *const c_char) -> *mut c_void,
+        service: unsafe extern "C" fn(u32, *mut c_void) -> u32,
+        entry_id: unsafe extern "C" fn(u32, *mut u64) -> i32,
+        release: unsafe extern "C" fn(u32) -> i32,
+    }
+    static API: std::sync::OnceLock<Result<MediaApi, &'static str>> = std::sync::OnceLock::new();
+    // SAFETY: load only the system framework, use the signatures in IOKitLib.h,
+    // and retain one handle for the lifetime of these four function pointers.
+    let api = API
+        .get_or_init(|| unsafe {
+            let framework = libc::dlopen(
+                c"/System/Library/Frameworks/IOKit.framework/IOKit".as_ptr(),
+                libc::RTLD_LOCAL | libc::RTLD_NOW,
+            );
+            if framework.is_null() {
+                return Err("retention IOKit unavailable");
+            }
+            let symbol = |name: &CStr| {
+                let addr = libc::dlsym(framework, name.as_ptr());
+                if addr.is_null() {
+                    Err("retention IOKit symbol unavailable")
+                } else {
+                    Ok(addr)
+                }
+            };
+            Ok(MediaApi {
+                matching: std::mem::transmute(symbol(c"IOBSDNameMatching")?),
+                service: std::mem::transmute(symbol(c"IOServiceGetMatchingService")?),
+                entry_id: std::mem::transmute(symbol(c"IORegistryEntryGetRegistryEntryID")?),
+                release: std::mem::transmute(symbol(c"IOObjectRelease")?),
+            })
+        })
+        .as_ref()
+        .map_err(|err| err.to_string())?;
     let source: Vec<u8> = fs_info.f_mntfromname.iter().map(|v| *v as u8).collect();
     let device = source
         .strip_prefix(b"/dev/")
@@ -581,16 +611,16 @@ fn volume_attachment(directory: &Path) -> Result<Option<String>, String> {
     // the dictionary. Release the acquired service even if the ID query fails.
     let mut id = 0;
     unsafe {
-        let matching = IOBSDNameMatching(0, 0, device.as_ptr());
+        let matching = (api.matching)(0, 0, device.as_ptr());
         if matching.is_null() {
             return Err("retention volume match unavailable".into());
         }
-        let service = IOServiceGetMatchingService(0, matching);
+        let service = (api.service)(0, matching);
         if service == 0 {
             return Err("retention volume service unavailable".into());
         }
-        let result = IORegistryEntryGetRegistryEntryID(service, &mut id);
-        IOObjectRelease(service);
+        let result = (api.entry_id)(service, &mut id);
+        (api.release)(service);
         if result != 0 || id == 0 {
             return Err("retention volume attachment unavailable".into());
         }
