@@ -202,7 +202,7 @@
   {"requirement":"runner/operation-object-state","criterion":"7bfce0c1014c5179efae691837b0c9755da09244","kind":"test","path":"crates/runner-tests/tests/protocol_v1.rs","owner":"runner"},
   {"requirement":"runner/operation-object-state","criterion":"7bfce0c1014c5179efae691837b0c9755da09244","kind":"document","path":"README.md","owner":"runner"},
   {"requirement":"runner/operation-object-state","criterion":"d0c98b78909754d4bc746fef4dfca0ed3c1a83a5","kind":"source","path":"crates/runner/src/lib.rs","owner":"runner"},
-  {"requirement":"runner/operation-object-state","criterion":"d0c98b78909754d4bc746fef4dfca0ed3c1a83a5","kind":"source","path":"crates/runner/src/judge_evidence.rs","owner":"runner"},
+  {"requirement":"runner/operation-object-state","criterion":"d0c98b78909754d4bc746fef4dfca0ed3c1a83a5","kind":"source","path":"crates/runner/src/judge_evidence.rs","owner":"runner","trace":"process/v1"},
   {"requirement":"runner/operation-object-state","criterion":"d0c98b78909754d4bc746fef4dfca0ed3c1a83a5","kind":"source","path":"crates/runner/src/full.rs","owner":"runner"},
   {"requirement":"runner/operation-object-state","criterion":"d0c98b78909754d4bc746fef4dfca0ed3c1a83a5","kind":"test","path":"crates/runner-tests/tests/protocol_v1.rs","owner":"runner"},
   {"requirement":"runner/operation-object-state","criterion":"d0c98b78909754d4bc746fef4dfca0ed3c1a83a5","kind":"test","path":"crates/runner-tests/tests/cli_contract.rs","owner":"runner"},
