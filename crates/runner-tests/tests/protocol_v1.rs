@@ -2376,6 +2376,68 @@ fn retained_stream_publication_failure_preserves_bytes_after_partial_write() {
 
 #[test]
 #[cfg(not(verus_keep_ghost))]
+fn process_trace_distinguishes_pipe_writes_from_reads_and_hides_private_data() {
+    fn trace(frame: serde_json::Value) -> serde_json::Value {
+        let mut output = Vec::new();
+        chrono_harness::judge_evidence::serve(format!("{frame}\n").as_bytes(), &mut output)
+            .unwrap();
+        json(&output).unwrap()
+    }
+    let root = tempfile::tempdir().unwrap();
+    let spec = chrono_harness::CommandSpec {
+        program: PROCESS_FIXTURE.into(),
+        args: vec!["retained".into(), "normal".into()],
+        env: [("GH_TOKEN".into(), "private-environment".into())]
+            .into_iter()
+            .collect(),
+        timeout_seconds: 30,
+        output_limit_bytes: 4096,
+    };
+    let input = vec![42; 4 * 1024 * 1024];
+    // The mock exits without reading. The payload exceeds pipe capacity.
+    let digest = sha256(&fs::read(PROCESS_FIXTURE).unwrap());
+    let first = chrono_harness::run_process_observed(root.path(), &spec, &input, &digest).unwrap();
+    let mut record = value!(first);
+    let written = record["stdin_write"]["bytes"].as_u64().unwrap() as usize;
+    assert!(written < input.len());
+    assert_eq!(record["stdin_write"]["sha256"], sha256(&input[..written]));
+    assert_eq!(first.stdin_sha256, sha256(&input));
+    assert_eq!(first.exit_code, 0);
+    assert!(first.failure.is_none());
+    assert_eq!(record["stdin_write"]["errno"], libc::EPIPE);
+    assert_eq!(record["stdin_write"]["complete"], false);
+    let request = |p: &serde_json::Value| value!({"operation":"process-trace","process":p});
+    let result = trace(request(&record));
+    let observed = &result["Ok"];
+    assert!(observed["failure_code"].is_null());
+    assert_eq!(observed["stdin_write"], record["stdin_write"]);
+    assert_eq!(observed["stdin_read"], "unknown");
+    assert_eq!(observed["declared_stdin_sha256"], sha256(&input));
+    assert_eq!(observed["exit_code"], 0);
+    assert_eq!(observed["stderr_sha256"], first.stderr_sha256);
+    for secret in ["private-environment", "original stdout", PROCESS_FIXTURE] {
+        assert!(!result.to_string().contains(secret));
+    }
+    let recovered = chrono_harness::run_process(root.path(), &spec, &[]).unwrap();
+    let success = trace(request(&value!(recovered)));
+    assert_eq!(success["Ok"]["stdin_write"]["bytes"], 0);
+    assert!(success["Ok"]["failure_code"].is_null());
+    assert_eq!(trace(request(&record)), result);
+    record.as_object_mut().unwrap().remove("stdin_write");
+    assert!(trace(request(&record))["Ok"]["stdin_write"].is_null());
+    record["stderr_sha256"] = value!("private-digest");
+    let invalid = trace(request(&record));
+    assert!(invalid["Err"].is_string());
+    assert!(!invalid.to_string().contains("private-digest"));
+    for reason in ["restricted", "expired", "missing"] {
+        let gap = trace(value!({"operation":"process-trace","unavailable":reason}));
+        assert_eq!(gap["Ok"], value!({"state":"unknown","gap":reason}));
+        assert!(trace(value!({"operation":"process-trace","unavailable":reason,"process":record}))["Err"].is_string());
+    }
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
 fn retained_originals_match_complete_streams_and_launch_identity() {
     let root = tempfile::tempdir().unwrap();
     let working = tempfile::tempdir().unwrap();
