@@ -13,13 +13,15 @@ verus! {
 pub fn publish_new_callsite<T, F>(seen: &mut HashSet<usize>, site: usize, state: T, publish: F)
     -> (out: T)
     where F: FnOnce(T) -> T,
-    requires !old(seen)@.contains(site) ==> publish.requires((state,)),
-    ensures
-        seen@ == old(seen)@.insert(site),
+    requires vstd::std_specs::hash::hash_set_inv(old(seen)),
+        !old(seen)@.contains(site) ==> publish.requires((state,)),
+    ensures vstd::std_specs::hash::hash_set_inv(final(seen)),
+        final(seen)@ == old(seen)@.insert(site),
         if old(seen)@.contains(site) { out == state } else { publish.ensures((state,), out) },
 {
     broadcast use {
         vstd::std_specs::hash::axiom_usize_obeys_hash_table_key_model,
+        vstd::std_specs::hash::lemma_hash_set_insert_ensures_if_obeys_concrete_eq,
         vstd::std_specs::hash::axiom_random_state_builds_valid_hashers,
     };
     if seen.insert(site) {

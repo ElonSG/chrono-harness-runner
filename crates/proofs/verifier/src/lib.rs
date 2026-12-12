@@ -254,7 +254,7 @@ pub fn validate_contract(contract: &Option<OutputContract>) -> (out: Result<(), 
 }
 
 fn append_bytes(bytes: &mut Vec<u8>, suffix: &[u8])
-    ensures bytes@ == old(bytes)@ + suffix@,
+    ensures final(bytes)@ == old(bytes)@ + suffix@,
 {
     let ghost before = bytes@;
     let mut i = 0;
@@ -819,13 +819,13 @@ pub open spec fn bound_output(args: Seq<String>, directory: Seq<char>) -> Option
 /// Bind the library and its dep-info to the same directory supplied by the caller.
 pub fn bind_compiler_directory(args: &mut Vec<String>, directory: &str)
     ensures
-        args.len() == old(args).len(),
+        final(args).len() == old(args).len(),
         match bound_output(old(args)@, directory@) {
-            None => args@ == old(args)@,
-            Some(output) => args@[10]@ == output
-                && args@[7]@ == "--emit=link="@ + output + ",dep-info="@ + output + ".d"@
-                && (forall|i: int| 0 <= i < args.len() && i != 7 && i != 10
-                    ==> args@[i] == old(args)@[i]),
+            None => final(args)@ == old(args)@,
+            Some(output) => final(args)@[10]@ == output
+                && final(args)@[7]@ == "--emit=link="@ + output + ",dep-info="@ + output + ".d"@
+                && (forall|i: int| 0 <= i < final(args).len() && i != 7 && i != 10
+                    ==> final(args)@[i] == old(args)@[i]),
         },
 {
     if !canonical_verifier_arguments(args) { return; }

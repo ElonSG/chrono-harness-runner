@@ -112,6 +112,14 @@ pub fn report_actions(status: &str, rows: &[(String, String)]) -> (actions: (boo
                 || identifiers::equal_text(id, "verify.resource-limits") || identifiers::equal_text(id, "verify.resource-limits-tests")
                 || identifiers::equal_text(id, "verify.sealed-member") || identifiers::equal_text(id, "verify.sealed-member-tests");
         }
+        proof {
+            if !runner {
+                assert forall|j: int| 0 <= j < i + 1 && #[trigger] rows@[j].0@ == "runner.verify"@
+                    implies rows@[j].1@ != "passed"@ by {
+                    if j < i { } else { assert(j == i); }
+                }
+            }
+        }
         i += 1;
     }
     (identifiers::equal_text(status, "passed") && runner, receipts)

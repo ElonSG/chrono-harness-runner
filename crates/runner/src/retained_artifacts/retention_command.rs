@@ -12,17 +12,17 @@ pub(crate) enum PolicyTarget { Missing, Regular, Other }
 pub(crate) trait CreatePolicy {
     spec fn attempts(&self) -> Seq<Result<(), String>>;
     fn create(&mut self) -> (result: Result<(), String>)
-        ensures self.attempts() == old(self).attempts().push(result);
+        ensures final(self).attempts() == old(self).attempts().push(result);
 }
 
 /// Publishing the default is the sole effect and occurs once for an absent target.
 pub(crate) fn initialize_policy<C: CreatePolicy>(target: PolicyTarget, create: &mut C)
     -> (result: Result<(), String>)
     ensures match target {
-        PolicyTarget::Regular => create.attempts() == old(create).attempts() && result is Ok,
-        PolicyTarget::Other => create.attempts() == old(create).attempts() && result is Err
+        PolicyTarget::Regular => final(create).attempts() == old(create).attempts() && result is Ok,
+        PolicyTarget::Other => final(create).attempts() == old(create).attempts() && result is Err
             && result.unwrap_err()@ == "expected a regular host policy at .chrono-harness/retention.json"@,
-        PolicyTarget::Missing => create.attempts() == old(create).attempts().push(result),
+        PolicyTarget::Missing => final(create).attempts() == old(create).attempts().push(result),
     },
 {
     match target {

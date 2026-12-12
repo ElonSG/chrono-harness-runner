@@ -16,10 +16,11 @@ verus! {
 pub fn order_declarations(rows: &[Declaration], selector: &str, mode: &str) -> (out: Result<Vec<usize>, Error>)
     ensures schedule_result(rows@, selector, mode, out),
 {
+    broadcast use vstd::std_specs::btree::group_btree_axioms;
     let mut pending = BTreeMap::new();
     let mut i = 0;
     while i < rows.len()
-        invariant i <= rows.len(), pending@.len() == i, indexed(rows@, pending@),
+        invariant vstd::std_specs::btree::btree_map_inv(&pending), i <= rows.len(), pending@.len() == i, indexed(rows@, pending@),
             pending@ == declaration_index(rows@, i as int), admitted(rows@, i as int, selector, mode),
         decreases rows.len() - i,
     {
@@ -34,7 +35,7 @@ pub fn order_declarations(rows: &[Declaration], selector: &str, mode: &str) -> (
     if rows.is_empty() { return Err(Error::Empty); }
     i = 0;
     while i < rows.len()
-        invariant i <= rows.len(), pending@.len() == rows.len(), indexed(rows@, pending@),
+        invariant vstd::std_specs::btree::btree_map_inv(&pending), i <= rows.len(), pending@.len() == rows.len(), indexed(rows@, pending@),
             pending@ == declaration_index(rows@, rows.len() as int),
             admitted(rows@, rows.len() as int, selector, mode), referenced(rows@, pending@, i as int),
         decreases rows.len() - i,

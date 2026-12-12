@@ -5,9 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(not(verus_keep_ghost))]
 use verus_builtin_macros::verus;
 #[cfg(verus_keep_ghost)]
-use vstd::prelude::*;
+use vstd::{
+    prelude::*,
+    std_specs::btree::{btree_map_inv, btree_set_inv},
+    std_specs::iter::IteratorSpec,
+};
 
 verus! {
+broadcast use vstd::std_specs::btree::group_btree_axioms;
 
 pub struct Declaration<'a> {
     pub id: usize,
@@ -26,7 +31,7 @@ fn unique(ids: &[usize]) -> (out: bool)
     let mut seen = BTreeSet::new();
     let mut i = 0;
     while i < ids.len()
-        invariant i <= ids.len(), seen@ == ids@.take(i as int).to_set(),
+        invariant btree_set_inv(&seen), i <= ids.len(), seen@ == ids@.take(i as int).to_set(),
             ids@.take(i as int).no_duplicates(),
         decreases ids.len() - i,
     {
@@ -60,6 +65,7 @@ pub open spec fn entry_error(row: &Declaration, seen: Set<usize>, selector: &str
 
 pub fn check_entry(row: &Declaration, seen: &BTreeMap<usize, usize>, selector: &str, mode: &str)
     -> (out: Option<Error>)
+    requires btree_map_inv(seen),
     ensures out == entry_error(row, seen@.dom(), selector, mode),
 {
     if row.empty || seen.contains_key(&row.id) { return Some(Error::Id); }
@@ -75,6 +81,7 @@ pub fn check_entry(row: &Declaration, seen: &BTreeMap<usize, usize>, selector: &
 /// and an outstanding dependency during the walk.
 pub fn first_parent(after: &[usize], index: &BTreeMap<usize, usize>, present: bool)
     -> (out: Option<usize>)
+    requires btree_map_inv(index),
     ensures match out {
         Some(i) => i < after.len() && index@.contains_key(after@[i as int]) == present
             && forall|j: int| 0 <= j < i ==> index@.contains_key(#[trigger] after@[j]) != present,
@@ -83,7 +90,7 @@ pub fn first_parent(after: &[usize], index: &BTreeMap<usize, usize>, present: bo
 {
     let mut i = 0;
     while i < after.len()
-        invariant i <= after.len(),
+        invariant btree_map_inv(index), i <= after.len(),
             forall|j: int| 0 <= j < i ==> index@.contains_key(#[trigger] after@[j]) != present,
         decreases after.len() - i,
     {
@@ -110,31 +117,42 @@ pub open spec fn smallest(rows: Seq<Declaration>, pending: Map<usize, usize>, id
 }
 
 pub fn next_ready(rows: &[Declaration], pending: &BTreeMap<usize, usize>) -> (out: Option<usize>)
-    requires indexed(rows@, pending@),
+    requires indexed(rows@, pending@), btree_map_inv(pending),
     ensures match out {
         Some(id) => smallest(rows@, pending@, id),
         None => forall|id: usize| !ready(rows@, pending@, id),
     },
 {
     let mut keys = pending.keys();
-    let ghost all = keys@.1;
+    let ghost items = keys.remaining();
+    let ghost all = items.unref();
+    let ghost mut consumed = 0int;
     proof {
-        vstd::std_specs::btree::axiom_increasing_seq_meaning(all);
+        vstd::std_specs::btree::axiom_increasing_seq_meaning(items);
         assert forall|i: int, j: int| 0 <= i < j < all.len() implies (#[trigger] all[i]) < (#[trigger] all[j]) by {
-            assert(vstd::std_specs::cmp::OrdSpec::cmp_spec(&all[i], &all[j]) is Less);
+            assert(vstd::std_specs::cmp::OrdSpec::cmp_spec(&items[i], &items[j]) is Less);
+            assert(all[i] == *items[i] && all[j] == *items[j]);
         }
     }
     loop
-        invariant keys@.1 == all, 0 <= keys@.0 <= all.len(),
+        invariant keys.remaining() == items.skip(consumed), all == items.unref(), 0 <= consumed <= all.len(),
+            btree_map_inv(pending),
             all.to_set() == pending@.dom(), indexed(rows@, pending@),
             forall|i: int, j: int| 0 <= i < j < all.len() ==> (#[trigger] all[i]) < (#[trigger] all[j]),
-            forall|i: int| 0 <= i < keys@.0 ==> !ready(rows@, pending@, #[trigger] all[i]),
-        decreases all.len() - keys@.0,
+            forall|i: int| 0 <= i < consumed ==> !ready(rows@, pending@, #[trigger] all[i]),
+        decreases all.len() - consumed,
     {
-        let ghost pos = keys@.0;
+        let ghost pos = consumed;
         match keys.next() {
             Some(id) => {
-                assert(all.contains(*id));
+                proof {
+                    items.lemma_seq_skip_skip(consumed);
+                    consumed = consumed + 1;
+                    assert(keys.remaining() =~= items.skip(consumed));
+                }
+                assert(*items[pos] == *id);
+                assert(all[pos] == *id);
+                proof { all.lemma_index_contains(pos); }
                 let i = *pending.get(id).unwrap();
                 if first_parent(&rows[i].after, pending, true).is_none() {
                     assert forall|other: usize| ready(rows@, pending@, other) implies *id <= other by {
@@ -187,14 +205,14 @@ pub open spec fn walk_result(rows: Seq<Declaration>, initial: Map<usize, usize>,
 
 pub fn walk(rows: &[Declaration], initial_index: BTreeMap<usize, usize>)
     -> (out: Result<Vec<usize>, Error>)
-    requires indexed(rows@, initial_index@), initial_index@.len() <= rows.len(),
+    requires btree_map_inv(&initial_index), indexed(rows@, initial_index@), initial_index@.len() <= rows.len(),
     ensures walk_result(rows@, initial_index@, out),
 {
     let ghost initial = initial_index@;
     let mut pending = initial_index;
     let mut order = Vec::new();
     while !pending.is_empty()
-        invariant initial == initial_index@, indexed(rows@, pending@), order.len() + pending@.len() == initial.len(),
+        invariant btree_map_inv(&pending), initial == initial_index@, indexed(rows@, pending@), order.len() + pending@.len() == initial.len(),
             walked(rows@, initial, order@, pending@),
         decreases pending@.len(),
     {

@@ -25,18 +25,27 @@ pub(crate) enum UnitTestsError {
 pub(crate) fn unit_tests<'a>(
     unit: &String, units: &'a BTreeMap<String, Unit>, selected: &BTreeSet<String>,
 ) -> (result: Result<BTreeSet<&'a String>, UnitTestsError>)
-    requires vstd::laws_cmp::obeys_cmp::<String>(),
+    requires
+        vstd::laws_cmp::obeys_cmp::<String>(),
+        vstd::std_specs::btree::btree_map_inv(units),
+        vstd::std_specs::btree::btree_set_inv(selected),
     ensures
         if !identifiers::identifier(vstd::utf8::encode_utf8(unit@)) {
             result is Err && result->Err_0 is InvalidId
-        } else if !units@.contains_key(*unit) {
+        } else if !units.deep_view().contains_key(unit@) {
             result is Err && result->Err_0 is Unregistered
         } else {
-            result is Ok && result->Ok_0@ == Set::new(|test: &String|
-                units@[*unit].tests@.contains(*test) && selected@.contains(*test))
+            result is Ok && result->Ok_0.deep_view() == selected.deep_view().filter(
+                |name: Seq<char>| units.deep_view()[unit@].0.contains(name))
         },
 {
     broadcast use vstd::std_specs::btree::group_btree_axioms;
+    broadcast use vstd::laws_cmp::lemma_ref_obeys_cmp_spec;
+    proof {
+        reveal(vstd::laws_cmp::obeys_cmp_ord);
+        reveal(vstd::laws_cmp::obeys_cmp_partial_ord);
+        assert(vstd::laws_cmp::obeys_cmp_deep_eq::<String>());
+    }
     if !identifiers::valid_id(unit.as_str().as_bytes()) {
         return Err(UnitTestsError::InvalidId);
     }
@@ -48,38 +57,39 @@ pub(crate) fn unit_tests<'a>(
     // Serialization uses the set's sorted order and borrows the registered names.
     let mut matches = BTreeSet::new();
     let mut index = 0;
-    assert(matches@ =~= Set::new(|test: &String|
-        tests@.take(0).contains(*test) && selected@.contains(*test)));
+    let ghost names = tests.deep_view();
     while index < tests.len()
         invariant
             vstd::laws_cmp::obeys_cmp::<String>(),
-            index <= tests.len(),
-            matches@ == Set::new(|test: &String|
-                tests@.take(index as int).contains(*test) && selected@.contains(*test)),
+            vstd::std_specs::btree::btree_set_inv(selected),
+            vstd::std_specs::btree::btree_set_inv(&matches),
+            names == tests.deep_view(), index <= tests.len(),
+            vstd::laws_cmp::obeys_cmp_deep_eq::<String>(),
+            vstd::laws_cmp::obeys_cmp_deep_eq::<&String>(),
+            matches.deep_view() == selected.deep_view().filter(
+                |name: Seq<char>| names.take(index as int).contains(name)),
         decreases tests.len() - index,
     {
         let test = &tests[index];
-        let ghost previous = matches@;
+        let ghost before = matches.deep_view();
+        assert(names[index as int] == test@);
         let chosen = selected.contains::<String>(test);
         if chosen {
             matches.insert(test);
         }
         proof {
             broadcast use vstd::seq_lib::lemma_seq_contains_after_push;
-            let prefix = tests@.take(index as int);
-            let next = tests@.take(index as int + 1);
-            assert(next =~= prefix.push(*test));
-            let expected = Set::new(|name: &String|
-                next.contains(*name) && selected@.contains(*name));
-            assert forall|name: &String| matches@.contains(name) == expected.contains(name) by {
-                assert(next.contains(*name) == (prefix.contains(*name) || *test == *name));
-                assert(previous.contains(name) == (prefix.contains(*name) && selected@.contains(*name)));
-            }
-            assert(matches@ =~= expected);
+            let prefix = names.take(index as int);
+            let following = names.take(index as int + 1);
+            names.lemma_take_succ_push(index as int);
+            assert(following =~= prefix.push(test@));
+            assert(matches.deep_view() == if chosen { before.insert(test@) } else { before });
+            assert(matches.deep_view() =~= selected.deep_view().filter(
+                |name: Seq<char>| following.contains(name)));
         }
         index += 1;
     }
-    assert(tests@.take(index as int) =~= tests@);
+    assert(names.take(index as int) =~= names);
     Ok(matches)
 }
 

@@ -133,10 +133,12 @@ pub open spec fn acceptable_request_path(path: &str) -> bool {
     paths::relative_path(path.spec_bytes()) && policy_location(path)
 }
 
+#[verifier::prophetic]
 pub open spec fn matching_observed_file<'a,E,F: Fn(&'a str) -> Result<String,E>>(read:F, file:(&'a str,&'a str)) -> bool {
     exists|s:String| #[trigger] read.ensures((file.0,), Ok::<String,E>(s)) && s@ == file.1@
 }
 
+#[verifier::prophetic]
 pub open spec fn observed_file_failure<'a,E,F: Fn(&'a str) -> Result<String,E>>(
     read:F, error:RequestPolicyError<'a,E>, file:(&'a str,&'a str),
 ) -> bool {
@@ -602,7 +604,7 @@ pub trait SelectorSeen<'a> {
     spec fn seen(&self) -> Set<Seq<char>>;
 
     fn record(&mut self, text: &'a str) -> (fresh: bool)
-        ensures self.seen() == old(self).seen().insert(text@),
+        ensures final(self).seen() == old(self).seen().insert(text@),
             fresh == !old(self).seen().contains(text@);
 }
 
@@ -649,13 +651,13 @@ pub open spec fn identity_row_hashes(
 pub fn admit_identity_row<'a, S: SelectorSeen<'a>>(
     row: SelectorRow<'a>, v3: bool, hashes: &mut S, paths: &mut S,
 ) -> (out: Result<&'a str, &'static str>)
-    ensures hashes.seen() == identity_row_hashes(&row, v3, old(hashes).seen()),
+    ensures final(hashes).seen() == identity_row_hashes(&row, v3, old(hashes).seen()),
     match out {
         Ok(path) => row.path == Some(path)
             && identity_row_error(&row, v3, old(hashes).seen(), old(paths).seen()).is_none()
-            && paths.seen() == old(paths).seen().insert(path@),
+            && final(paths).seen() == old(paths).seen().insert(path@),
         Err(error) => identity_row_error(&row, v3, old(hashes).seen(), old(paths).seen()) == Some(error@)
-            && paths.seen() == old(paths).seen(),
+            && final(paths).seen() == old(paths).seen(),
     },
 {
     if row.fields.is_none() {
@@ -756,9 +758,9 @@ pub fn collect_identity_paths<'a, R: SelectorRows<'a>, S: SelectorSeen<'a>>(
             && collected@.len() == rows.rows().len()
             && (forall|i: int| 0 <= i < collected@.len() ==>
                 rows.rows()[i].path == Some(#[trigger] collected@[i]))
-            && hashes.seen() == identity_prefix_hashes(rows.rows(), rows.rows().len() as int)
-            && paths.seen() == identity_prefix_paths(rows.rows(), rows.rows().len() as int),
-        Err(error) => identity_walk_failure(rows.rows(), v3, hashes.seen(), paths.seen(), error@),
+            && final(hashes).seen() == identity_prefix_hashes(rows.rows(), rows.rows().len() as int)
+            && final(paths).seen() == identity_prefix_paths(rows.rows(), rows.rows().len() as int),
+        Err(error) => identity_walk_failure(rows.rows(), v3, final(hashes).seen(), final(paths).seen(), error@),
     },
 {
     let count = rows.len();

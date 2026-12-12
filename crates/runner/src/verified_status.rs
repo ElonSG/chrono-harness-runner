@@ -6,7 +6,11 @@ use verus_builtin_macros::verus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
+use vstd::std_specs::btree::{btree_map_insert_ensures, btree_map_inv, btree_map_wf};
+#[cfg(verus_keep_ghost)]
 use vstd::std_specs::cmp::OrdSpec;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::iter::IteratorSpec;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 
@@ -179,6 +183,7 @@ pub open spec fn oid_tree_valid<S>(observed: (S, Result<String, String>)) -> boo
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn oid_tree_relation<S, R>(
     oid: &str, observed: (S, Result<String, String>), out: (S, Result<String, String>), record: R,
 ) -> bool where R: Fn(S, &str) -> S {
@@ -187,6 +192,7 @@ pub open spec fn oid_tree_relation<S, R>(
     } else { out == observed }
 }
 
+#[verifier::prophetic]
 pub open spec fn oid_commit_relation<S, T, R>(
     oid: &str, observed: (S, Result<String, String>), out: (S, Result<String, String>),
     read_tree: T, record: R,
@@ -204,6 +210,7 @@ pub open spec fn oid_commit_relation<S, T, R>(
 }
 
 /// 关系保留每次实际观察，允许同一输入取得不同 IO 结果。
+#[verifier::prophetic]
 pub open spec fn verify_oid_relation<S, C, T, R>(
     state: S, oid: &str, out: (S, Result<String, String>), read_commit: C, read_tree: T, record: R,
 ) -> bool where C: Fn(S, &str) -> (S, Result<String, String>),
@@ -319,7 +326,7 @@ pub fn registry_snapshot_complete<V>(
         Err(error) => out == Err::<RegistrySnapshot<V>, String>(error),
         Ok((bytes, values)) => match out {
             Err(_) => false,
-            Ok(snapshot) => snapshot.bytes@ == bytes@ && snapshot.values@ == values@
+            Ok(snapshot) => snapshot.bytes == bytes && snapshot.values == values
                 && snapshot.entry_path == entry_path
                 && snapshot.effective_path == effective_path
                 && snapshot.selection == selection,
@@ -334,6 +341,50 @@ pub fn registry_snapshot_complete<V>(
     }
 }
 
+/// Rust retains the key already in the tree when an equal path replaces its value.
+pub open spec fn registry_stored_key(keys: Set<String>, path: String) -> String {
+    if exists|stored: String| #[trigger] keys.contains(stored) && stored@ == path@ {
+        choose|stored: String| #[trigger] keys.contains(stored) && stored@ == path@
+    } else { path }
+}
+
+proof fn registry_insert<V>(
+    before: &BTreeMap<String, V>, after: &BTreeMap<String, V>,
+    path: String, value: V, previous: Option<V>,
+)
+    requires vstd::laws_cmp::obeys_cmp::<String>(), btree_map_inv(before),
+        btree_map_insert_ensures(before, after, path, value, previous),
+    ensures btree_map_inv(after),
+        after@ == before@.insert(registry_stored_key(before@.dom(), path), value),
+{
+    reveal(vstd::laws_cmp::obeys_cmp_ord);
+    reveal(vstd::laws_cmp::obeys_cmp_partial_ord);
+    assert(vstd::laws_cmp::obeys_cmp_deep_eq::<String>());
+    let key = registry_stored_key(before@.dom(), path);
+    if let Some(prior) = previous {
+        let stored = choose|stored: String| #[trigger] before@.contains_key(stored)
+            && path.cmp_spec(&stored) is Equal && prior == before@[stored]
+            && after@ == before@.insert(stored, value);
+        assert(stored@ == path@);
+        assert(before@.dom().contains(stored));
+        assert(before@.contains_key(key));
+        assert(key.cmp_spec(&stored) is Equal);
+    } else {
+        assert forall|stored: String| #[trigger] before@.dom().contains(stored)
+            implies stored@ != path@ by { assert(before@.contains_key(stored)); }
+    }
+}
+
+fn insert_registry_document<V>(documents: &mut BTreeMap<String, V>, path: String, value: V)
+    requires vstd::laws_cmp::obeys_cmp::<String>(), btree_map_inv(old(documents)),
+    ensures btree_map_inv(final(documents)),
+        final(documents)@ == old(documents)@.insert(registry_stored_key(old(documents)@.dom(), path), value),
+{
+    let ghost before = *documents;
+    let _previous = documents.insert(path, value);
+    proof { registry_insert(&before, documents, path, value, _previous); }
+}
+
 /// 同路径保留入口文档；不同路径额外保留目标文档，不合并两个文档的身份。
 pub fn registry_snapshot_initial<V>(
     entry_path: String, original: Vec<u8>, config: V,
@@ -342,6 +393,7 @@ pub fn registry_snapshot_initial<V>(
 ) -> (out: RegistrySnapshot<V>)
     requires vstd::laws_cmp::obeys_cmp::<String>(),
     ensures
+        btree_map_inv(&out.bytes), btree_map_inv(&out.values),
         out.entry_path == entry_path,
         out.effective_path == effective_path,
         out.selection == selection,
@@ -358,11 +410,11 @@ pub fn registry_snapshot_initial<V>(
 {
     let mut bytes = BTreeMap::new();
     let mut values = BTreeMap::new();
-    bytes.insert(entry_path.clone(), original);
-    values.insert(entry_path.clone(), config);
+    insert_registry_document(&mut bytes, entry_path.clone(), original);
+    insert_registry_document(&mut values, entry_path.clone(), config);
     if !identifiers::equal_text(entry_path.as_str(), effective_path.as_str()) {
-        bytes.insert(effective_path.clone(), effective_bytes);
-        values.insert(effective_path.clone(), effective_config);
+        insert_registry_document(&mut bytes, effective_path.clone(), effective_bytes);
+        insert_registry_document(&mut values, effective_path.clone(), effective_config);
     }
     RegistrySnapshot { bytes, values, entry_path, effective_path, selection }
 }
@@ -581,18 +633,24 @@ pub fn pending_registry_paths(paths: Vec<String>, entry: &str, effective: &str) 
     let ghost text = all.map_values(|p: String| p@);
     let mut iterator = paths.into_iter();
     let mut pending: Vec<String> = Vec::new();
+    let ghost mut consumed = 0int;
     loop
         invariant
             all == paths@, text == all.map_values(|p: String| p@),
-            iterator@.1 == all, 0 <= iterator@.0 <= all.len(),
+            iterator.remaining() == all.skip(consumed), 0 <= consumed <= all.len(),
             pending@.map_values(|p: String| p@)
-                == registry_pending_prefix(text, iterator@.0, entry@, effective@),
-        decreases all.len() - iterator@.0,
+                == registry_pending_prefix(text, consumed, entry@, effective@),
+        decreases all.len() - consumed,
     {
-        let ghost at = iterator@.0;
+        let ghost at = consumed;
         match iterator.next() {
             None => { return pending; },
             Some(path) => {
+                proof {
+                    all.lemma_seq_skip_skip(consumed);
+                    consumed = consumed + 1;
+                    assert(iterator.remaining() =~= all.skip(consumed));
+                }
                 assert(text[at] == path@);
                 if !identifiers::equal_text(path.as_str(), entry)
                     && !identifiers::equal_text(path.as_str(), effective)
@@ -682,7 +740,8 @@ pub open spec fn registry_batch_fold<V>(
         match model(rows[at].1@) {
             Err(message) => Err(message),
             Ok(value) => registry_batch_fold(expected, rows, at + 1,
-                bytes.insert(rows[at].0, rows[at].1), values.insert(rows[at].0, value), model),
+                bytes.insert(registry_stored_key(bytes.dom(), rows[at].0), rows[at].1),
+                values.insert(registry_stored_key(values.dom(), rows[at].0), value), model),
         }
     }
 }
@@ -705,6 +764,7 @@ pub fn registry_parse_batch<V, P>(
     where P: Fn(&[u8]) -> Result<V, String>,
     requires
         vstd::laws_cmp::obeys_cmp::<String>(),
+        btree_map_inv(&bytes), btree_map_inv(&values),
         forall|i: int, raw: &[u8]| 0 <= i < originals.len()
             && registry_batch_prefix(expected@, originals@, model, i)
             && expected@[i]@ == originals@[i].0@ && raw@ == originals@[i].1@
@@ -712,7 +772,8 @@ pub fn registry_parse_batch<V, P>(
         forall|raw: &[u8], result: Result<V, String>|
             decode.requires((raw,)) && decode.ensures((raw,), result)
             ==> registry_decoded_view(result) == model(raw@),
-    ensures registry_batch_view(out)
+    ensures out matches Ok((bs, vs)) ==> btree_map_inv(&bs) && btree_map_inv(&vs),
+        registry_batch_view(out)
         == registry_batch_spec(expected@, originals@, bytes@, values@, model),
 {
     let ghost all = originals@;
@@ -729,12 +790,13 @@ pub fn registry_parse_batch<V, P>(
     loop
         invariant
             vstd::laws_cmp::obeys_cmp::<String>(),
+            btree_map_inv(&collected_bytes), btree_map_inv(&collected_values),
             all == originals@, all.len() == expected.len(),
             initial_bytes == bytes@, initial_values == values@,
-            remaining@.1 == all, 0 <= remaining@.0 <= all.len(), index as int == remaining@.0,
-            registry_batch_prefix(expected@, all, model, remaining@.0),
+            remaining.remaining() == all.skip(index as int), 0 <= index <= all.len(),
+            registry_batch_prefix(expected@, all, model, index as int),
             registry_batch_spec(expected@, all, initial_bytes, initial_values, model)
-                == registry_batch_fold(expected@, all, remaining@.0, collected_bytes@, collected_values@, model),
+                == registry_batch_fold(expected@, all, index as int, collected_bytes@, collected_values@, model),
             forall|i: int, raw: &[u8]| 0 <= i < all.len()
                 && registry_batch_prefix(expected@, all, model, i)
                 && expected@[i]@ == all[i].0@ && raw@ == all[i].1@
@@ -742,9 +804,9 @@ pub fn registry_parse_batch<V, P>(
             forall|raw: &[u8], result: Result<V, String>|
                 decode.requires((raw,)) && decode.ensures((raw,), result)
                 ==> registry_decoded_view(result) == model(raw@),
-        decreases all.len() - remaining@.0,
+        decreases all.len() - index as int,
     {
-        let ghost at = remaining@.0;
+        let ghost at = index as int;
         proof { reveal_with_fuel(registry_batch_fold, 1); }
         let (path, original) = match remaining.next() {
             None => { return Ok((collected_bytes, collected_values)); },
@@ -764,11 +826,13 @@ pub fn registry_parse_batch<V, P>(
             Err(error) => { return Err(error); },
             Ok(value) => value,
         };
-        collected_bytes.insert(path.clone(), original);
-        collected_values.insert(path, value);
+        insert_registry_document(&mut collected_bytes, path.clone(), original);
+        insert_registry_document(&mut collected_values, path, value);
         assert(registry_batch_fold(expected@, all, at, before_bytes, before_values, model)
             == registry_batch_fold(expected@, all, at + 1, collected_bytes@, collected_values@, model));
+        proof { all.lemma_seq_skip_skip(at); }
         index += 1;
+        assert(remaining.remaining() =~= all.skip(index as int));
         assert(registry_batch_prefix(expected@, all, model, at + 1)) by {
             assert forall|i: int| 0 <= i < at + 1 implies
                 expected@[i]@ == all[i].0@ && (#[trigger] model(all[i].1@)).is_ok() by {
@@ -778,6 +842,7 @@ pub fn registry_parse_batch<V, P>(
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn registry_read_sequence_step<S, V, R, P>(
     before: (S, Map<String, Vec<u8>>, Map<String, V>),
     after: (S, Map<String, Vec<u8>>, Map<String, V>), path: String, read: R, decode: P,
@@ -788,10 +853,11 @@ pub open spec fn registry_read_sequence_step<S, V, R, P>(
         argument@ == path@ && input@ == raw@
         && read.ensures((before.0, argument), (after.0, Ok::<Vec<u8>, String>(raw)))
         && decode.ensures((input,), Ok::<V, String>(value))
-        && after.1 == before.1.insert(path, raw)
-        && after.2 == before.2.insert(path, value)
+        && after.1 == before.1.insert(registry_stored_key(before.1.dom(), path), raw)
+        && after.2 == before.2.insert(registry_stored_key(before.2.dom(), path), value)
 }
 
+#[verifier::prophetic]
 pub open spec fn registry_read_sequence_prefix<S, V, R, P>(
     states: Seq<(S, Map<String, Vec<u8>>, Map<String, V>)>,
     initial: (S, Map<String, Vec<u8>>, Map<String, V>), paths: Seq<String>, read: R, decode: P,
@@ -803,6 +869,7 @@ pub open spec fn registry_read_sequence_prefix<S, V, R, P>(
             #[trigger] registry_read_sequence_step(states[i], states[i + 1], paths[i], read, decode)
 }
 
+#[verifier::prophetic]
 pub open spec fn registry_read_sequence_terminal<S, V, R, P>(
     before: (S, Map<String, Vec<u8>>, Map<String, V>), at: int, paths: Seq<String>,
     read: R, decode: P,
@@ -826,6 +893,7 @@ pub open spec fn registry_read_sequence_terminal<S, V, R, P>(
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn registry_read_sequence_result<S, V, R, P>(
     initial: (S, Map<String, Vec<u8>>, Map<String, V>), paths: Seq<String>, read: R, decode: P,
     out: (S, Result<(BTreeMap<String, Vec<u8>>, BTreeMap<String, V>), String>),
@@ -844,9 +912,11 @@ pub fn registry_read_sequence<S, V, R, P>(
 ) -> (out: (S, Result<(BTreeMap<String, Vec<u8>>, BTreeMap<String, V>), String>))
     where R: Fn(S, &str) -> (S, Result<Vec<u8>, String>), P: Fn(&[u8]) -> Result<V, String>,
     requires vstd::laws_cmp::obeys_cmp::<String>(),
+        btree_map_inv(&bytes), btree_map_inv(&values),
         paths.len() > 0 ==> (forall|source: S, path: &str| #[trigger] read.requires((source, path))),
         paths.len() > 0 ==> (forall|raw: &[u8]| #[trigger] decode.requires((raw,))),
-    ensures registry_read_sequence_result((input_source, bytes@, values@), paths@, read, decode, out),
+    ensures out.1 matches Ok((bs, vs)) ==> btree_map_inv(&bs) && btree_map_inv(&vs),
+        registry_read_sequence_result((input_source, bytes@, values@), paths@, read, decode, out),
 {
     let ghost all = paths@;
     let ghost initial = (input_source, bytes@, values@);
@@ -857,16 +927,16 @@ pub fn registry_read_sequence<S, V, R, P>(
     let mut remaining = paths.into_iter();
     loop
         invariant vstd::laws_cmp::obeys_cmp::<String>(),
+            btree_map_inv(&collected_bytes), btree_map_inv(&collected_values),
             all == paths@, initial == (input_source, bytes@, values@),
-            remaining@.1 == all, 0 <= remaining@.0 <= all.len(),
-            states.len() == remaining@.0 + 1,
+            remaining.remaining() == all.skip(states.len() - 1), 1 <= states.len() <= all.len() + 1,
             states.last() == (source, collected_bytes@, collected_values@),
             registry_read_sequence_prefix(states, initial, all, read, decode),
             all.len() > 0 ==> (forall|source: S, path: &str| #[trigger] read.requires((source, path))),
             all.len() > 0 ==> (forall|raw: &[u8]| #[trigger] decode.requires((raw,))),
-        decreases all.len() - remaining@.0,
+        decreases all.len() + 1 - states.len(),
     {
-        let ghost at = remaining@.0;
+        let ghost at = states.len() - 1;
         let ghost before = states.last();
         let path = match remaining.next() {
             None => {
@@ -907,8 +977,8 @@ pub fn registry_read_sequence<S, V, R, P>(
         let ghost key = path;
         let ghost raw = original;
         let ghost parsed = value;
-        collected_bytes.insert(path.clone(), original);
-        collected_values.insert(path, value);
+        insert_registry_document(&mut collected_bytes, path.clone(), original);
+        insert_registry_document(&mut collected_values, path, value);
         let ghost after = (source, collected_bytes@, collected_values@);
         assert(read.ensures((before.0, argument), (after.0, Ok::<Vec<u8>, String>(raw))));
         assert(decode.ensures((input,), Ok::<V, String>(parsed)));
@@ -918,6 +988,8 @@ pub fn registry_read_sequence<S, V, R, P>(
         proof {
             let previous = states;
             states = states.push(after);
+            all.lemma_seq_skip_skip(at);
+            assert(remaining.remaining() =~= all.skip(at + 1));
             assert forall|i: int| 0 <= i < states.len() - 1 implies
                 #[trigger] registry_read_sequence_step(states[i], states[i + 1], all[i], read, decode) by {
                 if i < previous.len() - 1 {
@@ -1042,6 +1114,7 @@ pub open spec fn checkout_flags_result<S>(
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn checkout_untracked_result<S, F>(
     head: String, r#tracked: Vec<String>, observed: (S, Result<Vec<String>, String>),
     flags: F, out: (S, Result<Checkout, String>),
@@ -1054,6 +1127,7 @@ pub open spec fn checkout_untracked_result<S, F>(
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn checkout_tracked_result<S, U, F>(
     head: String, observed: (S, Result<Vec<String>, String>), untracked: U, flags: F,
     out: (S, Result<Checkout, String>),
@@ -1067,6 +1141,7 @@ pub open spec fn checkout_tracked_result<S, U, F>(
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn checkout_head_result<S, T, U, F>(
     observed: (S, Result<String, String>), r#tracked: T, untracked: U, flags: F,
     out: (S, Result<Checkout, String>),
@@ -1174,6 +1249,7 @@ pub open spec fn checkout_ignored_result<S>(
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn checkout_inventory_result<S, I>(observed: (S, Result<Vec<String>, String>),
     ignored: I, out: (S, Result<Vec<String>, String>)) -> bool
     where I: Fn(S) -> (S, Result<Vec<String>, String>) {
@@ -1477,20 +1553,26 @@ pub fn parse_git_text_rows(decoded: Vec<Option<String>>) -> (out: Result<Vec<Str
     let ghost all = decoded@;
     let mut iterator = decoded.into_iter();
     let mut paths: Vec<String> = Vec::new();
+    let ghost mut consumed = 0int;
     loop
         invariant all == decoded@,
-            iterator@.1 == all, 0 <= iterator@.0 <= all.len(),
-            paths.len() == iterator@.0,
+            iterator.remaining() == all.skip(consumed), 0 <= consumed <= all.len(),
+            paths.len() == consumed,
             forall|i: int| 0 <= i < paths.len() ==> match (#[trigger] all[i]) {
                 Some(text) => text@ == paths@[i]@,
                 None => false,
             },
-        decreases all.len() - iterator@.0,
+        decreases all.len() - consumed,
     {
-        let ghost at = iterator@.0;
+        let ghost at = consumed;
         match iterator.next() {
             None => { return Ok(paths); },
             Some(row) => {
+                proof {
+                    all.lemma_seq_skip_skip(consumed);
+                    consumed = consumed + 1;
+                    assert(iterator.remaining() =~= all.skip(consumed));
+                }
                 let path = match git_output_text(row) {
                     Ok(path) => path,
                     Err(message) => {
@@ -1690,10 +1772,22 @@ impl std::ops::Deref for TreePath {
     { self.as_str() }
 }
 
+#[cfg(verus_keep_ghost)]
+impl vstd::std_specs::borrow::BorrowSpecImpl<str> for TreePath {
+    open spec fn obeys_borrow_spec() -> bool { true }
+    open spec fn borrow_spec(&self) -> &str { <String as vstd::std_specs::borrow::BorrowSpec<str>>::borrow_spec(&self.text) }
+}
+
 impl std::borrow::Borrow<str> for TreePath {
     fn borrow(&self) -> (out: &str)
         ensures ({ let text: &str = out; text@ == self@ && text.spec_bytes() == self.bytes() }),
-    { self.as_str() }
+    { <String as std::borrow::Borrow<str>>::borrow(&self.text) }
+}
+
+#[cfg(verus_keep_ghost)]
+impl vstd::std_specs::borrow::BorrowSpecImpl<String> for TreePath {
+    open spec fn obeys_borrow_spec() -> bool { true }
+    open spec fn borrow_spec(&self) -> &String { &self.text }
 }
 
 impl std::borrow::Borrow<String> for TreePath {
@@ -1809,24 +1903,30 @@ pub open spec fn tree_rows_ordered(rows: Seq<(&TreePath, &TreeEntry)>) -> bool {
 
 /// 借用真实树的全部原键和值，保留字节严格顺序。
 fn tree_rows(tree: &Tree) -> (rows: Vec<(&TreePath, &TreeEntry)>)
+    requires btree_map_wf(tree),
     ensures
         tree_rows_view(rows@).to_set() == tree@.kv_pairs(),
         tree_rows_ordered(rows@),
 {
     proof { tree_path_obeys_cmp(); }
     let mut iterator = tree.iter();
-    let ghost all = iterator@.1;
+    let ghost items = iterator.remaining();
+    let ghost all = items.unref();
+    proof {
+        assert(all.map(|i: int, row: (TreePath, TreeEntry)| row.0)
+            =~= items.map_values(|row: (&TreePath, &TreeEntry)| *row.0));
+    }
     let mut rows: Vec<(&TreePath, &TreeEntry)> = Vec::new();
     loop
         invariant
-            iterator@.1 == all,
-            iterator@.0 == rows.len(),
-            0 <= iterator@.0 <= all.len(),
-            tree_rows_view(rows@) == all.take(iterator@.0),
+            iterator.remaining() == items.skip(rows.len() as int), all == items.unref(),
+            0 <= rows.len() as int <= all.len(),
+            tree_rows_view(rows@) == all.take(rows.len() as int),
             all.to_set() == tree@.kv_pairs(),
             vstd::std_specs::btree::increasing_seq(all.map(|i: int, row: (TreePath, TreeEntry)| row.0)),
         decreases all.len() - rows.len(),
     {
+        let ghost at = rows.len() as int;
         match iterator.next() {
             None => {
                 proof {
@@ -1847,8 +1947,9 @@ fn tree_rows(tree: &Tree) -> (rows: Vec<(&TreePath, &TreeEntry)>)
                 return rows;
             }
             Some((key, value)) => {
+                proof { items.lemma_seq_skip_skip(at); assert(iterator.remaining() =~= items.skip(at + 1)); }
                 rows.push((key, value));
-                proof { assert(tree_rows_view(rows@) =~= all.take(iterator@.0)); }
+                proof { assert(tree_rows_view(rows@) =~= all.take(rows.len() as int)); }
             }
         }
     }
@@ -1994,50 +2095,22 @@ pub open spec fn tree_entry_fields(entry: &TreeEntry) -> TreeEntryFields {
     (entry.mode@, entry.oid@, entry.kind@)
 }
 
-/// 标准迭代器的完整、严格有序库存连接实际 map 键与全文身份。
-/// 只创建迭代器，不遍历或复制库存。
-fn tree_keys_have_unique_text<V>(tree: &BTreeMap<TreePath, V>)
-    ensures forall|a: TreePath, b: TreePath| #![trigger tree@.contains_key(a), tree@.contains_key(b)]
-        tree@.contains_key(a) && tree@.contains_key(b) && a@ == b@ ==> a == b,
-{
-    proof { tree_path_obeys_cmp(); }
-    let iterator = tree.iter();
-    proof {
-        let rows = iterator@.1;
-        let keys = rows.map(|i: int, row: (TreePath, V)| row.0);
-        vstd::std_specs::btree::axiom_increasing_seq_meaning(keys);
-        assert forall|a: TreePath, b: TreePath| #![trigger tree@.contains_key(a), tree@.contains_key(b)]
-            tree@.contains_key(a) && tree@.contains_key(b) && a@ == b@
-                implies a == b by {
-            assert(rows.to_set().contains((a, tree@[a])));
-            assert(rows.to_set().contains((b, tree@[b])));
-            let i = choose|i: int| 0 <= i < rows.len() && rows[i] == (a, tree@[a]);
-            let j = choose|j: int| 0 <= j < rows.len() && rows[j] == (b, tree@[b]);
-            if i < j {
-                assert(keys[i].cmp_spec(&keys[j]) is Less);
-                assert(a.order_spec(&b) is Less);
-            } else if j < i {
-                assert(keys[j].cmp_spec(&keys[i]) is Less);
-                assert(b.order_spec(&a) is Less);
-            }
-        }
-    }
-}
-
 /// Git tree 的实际插入状态：完整构造条目，原路径已存在时保留原重复诊断。
 /// 沿用原 insert 的更新顺序；失败时该路径也已替换，调用方丢弃整棵候选树。
 pub fn insert_git_tree_entry(
     tree: &mut Tree, path: TreePath, mode: &str, oid: &str, kind: &str,
 ) -> (out: Result<(), String>)
+    requires btree_map_inv(old(tree)),
     ensures
-        tree@.contains_key(path),
-        tree@ == old(tree)@.insert(path, tree@[path]),
-        tree_entry_fields(&tree@[path]) == (mode@, oid@, kind@),
-        out.is_ok() == !old(tree)@.contains_key(path),
+        btree_map_inv(final(tree)),
         out.is_ok() == !(exists|key: TreePath| (#[trigger] old(tree)@.contains_key(key)) && key@ == path@),
         match out {
-            Ok(()) => true,
-            Err(message) => message@ == "duplicate Git tree path"@,
+            Ok(()) => final(tree)@ == old(tree)@.insert(path, final(tree)@[path])
+                && tree_entry_fields(&final(tree)@[path]) == (mode@, oid@, kind@),
+            Err(message) => message@ == "duplicate Git tree path"@ &&
+                forall|key: TreePath| (#[trigger] old(tree)@.contains_key(key)) && key@ == path@ ==>
+                    final(tree)@ == old(tree)@.insert(key, final(tree)@[key])
+                    && tree_entry_fields(&final(tree)@[key]) == (mode@, oid@, kind@),
         },
 {
     proof { tree_path_obeys_cmp(); }
@@ -2046,20 +2119,13 @@ pub fn insert_git_tree_entry(
         mode: mode.to_owned(), oid: oid.to_owned(), kind: kind.to_owned(),
     };
     let previous = tree.insert(path, entry);
-    tree_keys_have_unique_text(tree);
+    let ghost observed = previous;
     proof {
-        if exists|key: TreePath| (#[trigger] before.contains_key(key)) && key@ == path@ {
-            let key = choose|key: TreePath| (#[trigger] before.contains_key(key)) && key@ == path@;
-            assert(tree@.contains_key(key));
-            assert(tree@.contains_key(path));
-            assert(key == path);
-            assert(before.contains_key(path));
+        if let Some(prior) = observed {
+            let stored = choose|k: TreePath| #[trigger] before.contains_key(k)
+                && path.cmp_spec(&k) is Equal && prior == before[k] && tree@ == before.insert(k, entry);
+            tree_path_same_text(&path, &stored);
         }
-        if before.contains_key(path) {
-            assert(exists|key: TreePath| (#[trigger] before.contains_key(key)) && key@ == path@);
-        }
-        assert(before.contains_key(path) ==
-            (exists|key: TreePath| (#[trigger] before.contains_key(key)) && key@ == path@));
     }
     match previous {
         Some(_) => Err("duplicate Git tree path".to_owned()),
@@ -2307,26 +2373,37 @@ impl<'a> GitIndexStageLookup<'a> {
 
 /// 标准 keys 迭代提供完整键和顺序；本函数证明复制、基数和终止。
 pub fn snapshot_git_index_stages<'a>(stages: &GitIndexStages<'a>) -> (out: GitIndexStageLookup<'a>)
+    requires btree_map_wf(stages),
     ensures out.valid(), out.view().to_set() == stages@.dom(), out.view().len() == stages@.len(),
 {
     proof { git_index_stage_obeys_cmp(); }
     let mut iterator = stages.keys();
-    let ghost all = iterator@.1;
-    proof { all.unique_seq_to_set(); }
+    let ghost items = iterator.remaining();
+    let ghost all = items.unref();
+    proof {
+        assert(vstd::std_specs::btree::increasing_seq(items));
+        broadcast use vstd::laws_cmp::lemma_ref_obeys_cmp_spec;
+        assert(vstd::laws_cmp::obeys_cmp::<&GitIndexStage>());
+        vstd::std_specs::btree::axiom_increasing_seq_meaning(items);
+        assert forall|i: int, j: int| #![trigger all[i], all[j]] 0 <= i < j < all.len()
+            implies all[i].cmp_spec(&all[j]) is Less by {
+            assert(<&GitIndexStage as OrdSpec>::cmp_spec(&items[i], &items[j]) is Less);
+        }
+    }
     let mut keys: Vec<GitIndexStage<'a>> = Vec::new();
     loop
         invariant
-            iterator@.1 == all, iterator@.0 == keys.len(),
-            0 <= iterator@.0 <= all.len(), keys@ == all.take(iterator@.0),
+            iterator.remaining() == items.skip(keys.len() as int), all == items.unref(),
+            0 <= keys.len() as int <= all.len(), keys@ == all.take(keys.len() as int),
             all.to_set() == stages@.dom(), all.len() == stages@.len(),
-            vstd::std_specs::btree::increasing_seq(all),
+            forall|i: int, j: int| #![trigger all[i], all[j]] 0 <= i < j < all.len() ==> all[i].cmp_spec(&all[j]) is Less,
         decreases all.len() - keys.len(),
     {
+        let ghost at = keys.len() as int;
         match iterator.next() {
             None => {
                 proof {
                     git_index_stage_obeys_cmp();
-                    vstd::std_specs::btree::axiom_increasing_seq_meaning(all);
                     assert(keys@ == all);
                     assert forall|i: int, j: int| 0 <= i < j < keys.len()
                         implies #[trigger] keys@[i].order_spec(&keys@[j]) == Ordering::Less by {
@@ -2336,39 +2413,10 @@ pub fn snapshot_git_index_stages<'a>(stages: &GitIndexStages<'a>) -> (out: GitIn
                 return GitIndexStageLookup { keys };
             },
             Some(key) => {
+                proof { items.lemma_seq_skip_skip(at); assert(iterator.remaining() =~= items.skip(at + 1)); }
                 keys.push(GitIndexStage { path: key.path, stage: key.stage });
-                proof { assert(keys@ =~= all.take(iterator@.0)); }
+                proof { assert(keys@ =~= all.take(keys.len() as int)); }
             },
-        }
-    }
-}
-
-fn git_index_stage_keys_have_unique_text(stages: &GitIndexStages)
-    ensures forall|a: GitIndexStage, b: GitIndexStage|
-        #![trigger stages@.contains_key(a), stages@.contains_key(b)]
-        stages@.contains_key(a) && stages@.contains_key(b) && a.same(&b) ==> a == b,
-{
-    proof { git_index_stage_obeys_cmp(); }
-    let iterator = stages.iter();
-    proof {
-        let rows = iterator@.1;
-        let keys = rows.map(|i: int, row: (GitIndexStage, ())| row.0);
-        vstd::std_specs::btree::axiom_increasing_seq_meaning(keys);
-        assert forall|a: GitIndexStage, b: GitIndexStage|
-            #![trigger stages@.contains_key(a), stages@.contains_key(b)]
-            stages@.contains_key(a) && stages@.contains_key(b) && a.same(&b)
-                implies a == b by {
-            assert(rows.to_set().contains((a, ())));
-            assert(rows.to_set().contains((b, ())));
-            let i = choose|i: int| 0 <= i < rows.len() && rows[i] == (a, ());
-            let j = choose|j: int| 0 <= j < rows.len() && rows[j] == (b, ());
-            if i < j {
-                assert(keys[i].cmp_spec(&keys[j]) is Less);
-                assert(a.order_spec(&b) is Less);
-            } else if j < i {
-                assert(keys[j].cmp_spec(&keys[i]) is Less);
-                assert(b.order_spec(&a) is Less);
-            }
         }
     }
 }
@@ -2376,33 +2424,25 @@ fn git_index_stage_keys_have_unique_text(stages: &GitIndexStages)
 /// 实际插入保持原索引集合；仅完整路径和 stage 都重复时返回原错误。
 pub fn record_git_index_stage<'a>(stages: &mut GitIndexStages<'a>, path: &'a str, stage: &'a str)
     -> (out: Result<(), String>)
-    ensures
-        stages@ == old(stages)@.insert(GitIndexStage { path, stage }, ()),
-        out.is_ok() == !old(stages)@.contains_key(GitIndexStage { path, stage }),
+    requires btree_map_inv(old(stages)),
+    ensures btree_map_inv(final(stages)),
         out.is_ok() == !(exists|key: GitIndexStage| (#[trigger] old(stages)@.contains_key(key))
             && key.path.spec_bytes() == path.spec_bytes()
             && key.stage.spec_bytes() == stage.spec_bytes()),
-        out.is_err() ==> stages@ == old(stages)@,
-        match out { Ok(()) => true, Err(message) => message@ == "duplicate Git index stage"@ },
+        match out {
+            Ok(()) => final(stages)@ == old(stages)@.insert(GitIndexStage { path, stage }, ()),
+            Err(message) => final(stages)@ == old(stages)@ && message@ == "duplicate Git index stage"@,
+        },
 {
     proof { git_index_stage_obeys_cmp(); }
     let key = GitIndexStage { path, stage };
     let ghost before = stages@;
     let previous = stages.insert(key, ());
-    git_index_stage_keys_have_unique_text(stages);
     proof {
-        if exists|old_key: GitIndexStage| (#[trigger] before.contains_key(old_key))
-            && old_key.same(&key) {
-            let old_key = choose|old_key: GitIndexStage| (#[trigger] before.contains_key(old_key))
-                && old_key.same(&key);
-            assert(stages@.contains_key(old_key));
-            assert(stages@.contains_key(key));
-            assert(old_key == key);
-            assert(before.contains_key(key));
-        }
-        if before.contains_key(key) {
-            assert(exists|old_key: GitIndexStage| (#[trigger] before.contains_key(old_key))
-                && old_key.same(&key));
+        if let Some(()) = previous {
+            let stored = choose|k: GitIndexStage| #[trigger] before.contains_key(k)
+                && key.cmp_spec(&k) is Equal && stages@ == before.insert(k, ());
+            assert(before.insert(stored, ()) =~= before);
         }
     }
     match previous { None => Ok(()), Some(()) => Err("duplicate Git index stage".to_owned()) }
@@ -2671,7 +2711,7 @@ proof fn git_index_extend_valid_prefix(rows: Seq<&str>, count: int, row: GitInde
 
 proof fn git_index_extend_inventory_stages(stages: Map<GitIndexStage, ()>, parsed: Seq<GitIndexRow>,
     row: GitIndexRow)
-    requires git_index_inventory_stages(stages, parsed), stages.dom().finite(),
+    requires git_index_inventory_stages(stages, parsed),
         !stages.contains_key(GitIndexStage { path: row.path, stage: row.stage }),
     ensures git_index_inventory_stages(stages.insert(GitIndexStage { path: row.path, stage: row.stage }, ()),
         parsed.push(row)),
@@ -2729,7 +2769,7 @@ pub fn parse_git_index_rows<'a>(rows: &[&'a str]) -> (out: Result<GitIndexInvent
     let mut stages = GitIndexStages::new();
     let mut i = 0;
     while i < rows.len()
-        invariant
+        invariant btree_map_inv(&stages),
             0 <= i <= rows.len(),
             git_index_prefix_valid(rows@, i as int),
             git_index_prefix_rows(parsed@, rows@, i as int),
@@ -2744,7 +2784,6 @@ pub fn parse_git_index_rows<'a>(rows: &[&'a str]) -> (out: Result<GitIndexInvent
             },
         };
         let ghost before = stages@;
-        proof { vstd::std_specs::btree::axiom_btree_map_view_finite_dom(stages); }
         match record_git_index_stage(&mut stages, row.path, row.stage) {
             Err(message) => {
                 proof { git_index_duplicate_error(before, parsed@, rows@, i as int, row.bytes()); }
@@ -2807,45 +2846,49 @@ pub open spec fn checkout_index_prefix_changed(
 
 /// 只保存完整路径；重复标记不增加成员，原有路径始终保留。
 pub fn record_checkout_owned_change(changes: &mut CheckoutChanges, path: String)
-    ensures forall|text: Seq<char>| #[trigger] checkout_change_has_path(changes@, text)
-        == (checkout_change_has_path(old(changes)@, text) || text == path@),
-        changes@.len() == old(changes)@.len()
+    requires btree_map_inv(old(changes)),
+    ensures btree_map_inv(final(changes)),
+        forall|text: Seq<char>| #[trigger] checkout_change_has_path(final(changes)@, text)
+            == (checkout_change_has_path(old(changes)@, text) || text == path@),
+        final(changes)@.len() == old(changes)@.len()
             + if checkout_change_has_path(old(changes)@, path@) { 0int } else { 1int },
 {
     proof { tree_path_obeys_cmp(); }
     let key = TreePath::from_owned(path);
     let ghost before = changes@;
-    changes.insert(key, ());
-    tree_keys_have_unique_text(changes);
+    let _previous = changes.insert(key, ());
     proof {
-        if checkout_change_has_path(before, path@) {
-            let found = choose|found: TreePath| (#[trigger] before.contains_key(found)) && found@ == path@;
-            assert(changes@.contains_key(found));
-            assert(changes@.contains_key(key));
-            assert(found == key);
-            assert(before.contains_key(key));
-        }
-        if before.contains_key(key) { assert(checkout_change_has_path(before, path@)); }
-        assert(before.contains_key(key) == checkout_change_has_path(before, path@));
-        assert forall|text: Seq<char>| #[trigger] checkout_change_has_path(changes@, text)
-            == (checkout_change_has_path(before, text) || text == path@) by {
-            if checkout_change_has_path(changes@, text) {
-                let found = choose|found: TreePath| (#[trigger] changes@.contains_key(found)) && found@ == text;
-                if found != key { assert(before.contains_key(found)); }
-            }
-            if checkout_change_has_path(before, text) {
-                let found = choose|found: TreePath| (#[trigger] before.contains_key(found)) && found@ == text;
-                assert(changes@.contains_key(found));
-            }
-            if text == path@ { assert(changes@.contains_key(key)); }
+        match _previous {
+            Some(()) => {
+                let stored = choose|k: TreePath| #[trigger] before.contains_key(k)
+                    && key.cmp_spec(&k) is Equal && changes@ == before.insert(k, ());
+                tree_path_same_text(&key, &stored);
+                assert(before.insert(stored, ()) =~= before);
+            },
+            None => {
+                assert forall|text: Seq<char>| #[trigger] checkout_change_has_path(changes@, text)
+                    == (checkout_change_has_path(before, text) || text == path@) by {
+                    if checkout_change_has_path(changes@, text) {
+                        let found = choose|k: TreePath| (#[trigger] changes@.contains_key(k)) && k@ == text;
+                        if found != key { assert(before.contains_key(found)); }
+                    }
+                    if checkout_change_has_path(before, text) {
+                        let found = choose|k: TreePath| (#[trigger] before.contains_key(k)) && k@ == text;
+                        assert(changes@.contains_key(found));
+                    }
+                    if text == path@ { assert(changes@.contains_key(key)); }
+                }
+            },
         }
     }
 }
 
 pub fn record_checkout_change(changes: &mut CheckoutChanges, path: &str)
-    ensures forall|text: Seq<char>| #[trigger] checkout_change_has_path(changes@, text)
-        == (checkout_change_has_path(old(changes)@, text) || text == path@),
-        changes@.len() == old(changes)@.len()
+    requires btree_map_inv(old(changes)),
+    ensures btree_map_inv(final(changes)),
+        forall|text: Seq<char>| #[trigger] checkout_change_has_path(final(changes)@, text)
+            == (checkout_change_has_path(old(changes)@, text) || text == path@),
+        final(changes)@.len() == old(changes)@.len()
             + if checkout_change_has_path(old(changes)@, path@) { 0int } else { 1int },
 {
     record_checkout_owned_change(changes, path.to_owned());
@@ -2871,18 +2914,19 @@ pub fn normalize_checkout_paths(first: Vec<String>, second: Vec<String>) -> (out
     pending.append(&mut additional);
     let mut iterator = pending.into_iter();
     let mut changes = CheckoutChanges::new();
+    let ghost mut consumed = 0int;
     loop
-        invariant all == first@ + second@,
-            iterator@.1 == all, 0 <= iterator@.0 <= all.len(),
-            changes@.len() <= iterator@.0,
+        invariant btree_map_inv(&changes), all == first@ + second@,
+            iterator.remaining() == all.skip(consumed), 0 <= consumed <= all.len(),
+            changes@.len() <= consumed,
             forall|path: Seq<char>| #[trigger] checkout_change_has_path(changes@, path)
-                == checkout_path_prefix(all, iterator@.0, path),
-        decreases all.len() - iterator@.0,
+                == checkout_path_prefix(all, consumed, path),
+        decreases all.len() - consumed,
     {
-        let ghost at = iterator@.0;
+        let ghost at = consumed;
         match iterator.next() {
             None => {
-                assert(iterator@.0 == all.len());
+                assert(consumed == all.len());
                 let out = checkout_changed_paths(&changes);
                 proof {
                     assert forall|text: Seq<char>|
@@ -2895,10 +2939,15 @@ pub fn normalize_checkout_paths(first: Vec<String>, second: Vec<String>) -> (out
                 return out;
             },
             Some(path) => {
+                proof {
+                    all.lemma_seq_skip_skip(consumed);
+                    consumed = consumed + 1;
+                    assert(iterator.remaining() =~= all.skip(consumed));
+                }
                 record_checkout_owned_change(&mut changes, path);
                 proof {
                     assert forall|text: Seq<char>| #[trigger] checkout_change_has_path(changes@, text)
-                        == checkout_path_prefix(all, iterator@.0, text) by {
+                        == checkout_path_prefix(all, consumed, text) by {
                         assert(checkout_path_prefix(all, at + 1, text)
                             == (checkout_path_prefix(all, at, text) || all[at]@ == text));
                     }
@@ -2910,6 +2959,7 @@ pub fn normalize_checkout_paths(first: Vec<String>, second: Vec<String>) -> (out
 
 /// 结果完整且按 UTF-8 字节严格排序；不把 map 中的键遗漏或重复输出。
 pub fn checkout_changed_paths(changes: &CheckoutChanges) -> (paths: Vec<String>)
+    requires btree_map_wf(changes),
     ensures
         forall|text: Seq<char>| #[trigger] checkout_change_has_path(changes@, text)
             == (exists|i: int| 0 <= i < paths.len() && (#[trigger] paths@[i])@ == text),
@@ -2920,24 +2970,37 @@ pub fn checkout_changed_paths(changes: &CheckoutChanges) -> (paths: Vec<String>)
 {
     proof { tree_path_obeys_cmp(); }
     let mut iterator = changes.keys();
-    let ghost all = iterator@.1;
-    proof { all.unique_seq_to_set(); }
+    let ghost items = iterator.remaining();
+    let ghost all = items.unref();
+    proof {
+        assert(vstd::std_specs::btree::increasing_seq(items));
+        broadcast use vstd::laws_cmp::lemma_ref_obeys_cmp_spec;
+        assert(vstd::laws_cmp::obeys_cmp::<&TreePath>());
+        vstd::std_specs::btree::axiom_increasing_seq_meaning(items);
+        assert forall|i: int, j: int| #![trigger all[i], all[j]] 0 <= i < j < all.len()
+            implies all[i].cmp_spec(&all[j]) is Less by {
+            assert(<&TreePath as OrdSpec>::cmp_spec(&items[i], &items[j]) is Less);
+        }
+    }
     let mut paths: Vec<String> = Vec::new();
     loop
         invariant
-            iterator@.1 == all, iterator@.0 == paths.len(),
-            0 <= iterator@.0 <= all.len(), all.to_set() == changes@.dom(),
+            iterator.remaining() == items.skip(paths.len() as int), all == items.unref(),
+            0 <= paths.len() as int <= all.len(), all.to_set() == changes@.dom(),
             all.len() == changes@.len(),
-            vstd::std_specs::btree::increasing_seq(all),
+            forall|i: int, j: int| #![trigger all[i], all[j]] 0 <= i < j < all.len() ==> all[i].cmp_spec(&all[j]) is Less,
             forall|i: int| 0 <= i < paths.len() ==> (#[trigger] paths@[i])@ == all[i]@,
         decreases all.len() - paths.len(),
     {
+        let ghost at = paths.len() as int;
         match iterator.next() {
-            Some(key) => { paths.push(key.text.clone()); },
+            Some(key) => {
+                proof { items.lemma_seq_skip_skip(at); assert(iterator.remaining() =~= items.skip(at + 1)); }
+                paths.push(key.text.clone());
+            },
             None => {
                 proof {
                     tree_path_obeys_cmp();
-                    vstd::std_specs::btree::axiom_increasing_seq_meaning(all);
                     assert forall|text: Seq<char>| #[trigger] checkout_change_has_path(changes@, text)
                         == (exists|i: int| 0 <= i < paths.len() && (#[trigger] paths@[i])@ == text) by {
                         if checkout_change_has_path(changes@, text) {
@@ -3039,14 +3102,16 @@ fn lookup_tree_rows<'a>(rows: &Vec<(&'a TreePath, &'a TreeEntry)>, path: &str)
 
 /// 真实 index 的每一行参与判断；changed 集合精确包含至少有一条变化行的完整路径。
 pub fn checkout_index_changes(tree: &Tree, rows: &[GitIndexRow<'_>]) -> (changes: CheckoutChanges)
-    ensures forall|path: Seq<char>| #[trigger] checkout_change_has_path(changes@, path)
+    requires btree_map_wf(tree),
+    ensures btree_map_inv(&changes),
+        forall|path: Seq<char>| #[trigger] checkout_change_has_path(changes@, path)
         == checkout_index_prefix_changed(tree@, rows@, rows.len() as int, path),
 {
     let inventory = tree_rows(tree);
     let mut changes = CheckoutChanges::new();
     let mut i: usize = 0;
     while i < rows.len()
-        invariant 0 <= i <= rows.len(), tree_rows_ordered(inventory@),
+        invariant btree_map_inv(&changes), 0 <= i <= rows.len(), tree_rows_ordered(inventory@),
             tree_rows_view(inventory@).to_set() == tree@.kv_pairs(),
             forall|path: Seq<char>| #[trigger] checkout_change_has_path(changes@, path)
                 == checkout_index_prefix_changed(tree@, rows@, i as int, path),
@@ -3087,14 +3152,14 @@ pub open spec fn checkout_missing_physical_prefix(
 pub fn checkout_physical_targets<'a>(
     tree: &'a Tree, stages: &GitIndexStageLookup, changes: &mut CheckoutChanges,
 ) -> (targets: Vec<(&'a TreePath, &'a TreeEntry)>)
-    requires stages.valid(),
-    ensures
+    requires stages.valid(), btree_map_wf(tree), btree_map_inv(old(changes)),
+    ensures btree_map_inv(final(changes)),
         tree_rows_ordered(targets@),
         tree_rows_view(targets@).no_duplicates(),
         targets.len() == tree_rows_view(targets@).to_set().len(),
         tree_rows_view(targets@).to_set() == tree@.kv_pairs().filter(
             |row: (TreePath, TreeEntry)| checkout_stage_zero(stages@, row.0.bytes())),
-        forall|path: Seq<char>| #[trigger] checkout_change_has_path(changes@, path)
+        forall|path: Seq<char>| #[trigger] checkout_change_has_path(final(changes)@, path)
             == (checkout_change_has_path(old(changes)@, path)
                 || exists|row: (TreePath, TreeEntry)| (#[trigger] tree@.kv_pairs().contains(row))
                     && row.0@ == path && !checkout_stage_zero(stages@, row.0.bytes())),
@@ -3104,7 +3169,7 @@ pub fn checkout_physical_targets<'a>(
     let mut targets: Vec<(&TreePath, &TreeEntry)> = Vec::new();
     let mut i: usize = 0;
     while i < rows.len()
-        invariant
+        invariant btree_map_inv(&changes),
             0 <= i <= rows.len(), stages.valid(), tree_rows_ordered(rows@),
             tree_rows_view(rows@).to_set() == tree@.kv_pairs(),
             tree_rows_ordered(targets@),
@@ -3218,14 +3283,16 @@ pub open spec fn checkout_failed_physical_prefix(
 pub fn record_checkout_physical_observations(
     changes: &mut CheckoutChanges, observations: &[CheckoutPhysicalObservation],
 )
-    ensures forall|path: Seq<char>| #[trigger] checkout_change_has_path(changes@, path)
+    requires btree_map_inv(old(changes)),
+    ensures btree_map_inv(final(changes)),
+         forall|path: Seq<char>| #[trigger] checkout_change_has_path(final(changes)@, path)
         == (checkout_change_has_path(old(changes)@, path)
             || checkout_failed_physical_prefix(observations@, observations.len() as int, path)),
 {
     let ghost before = changes@;
     let mut i: usize = 0;
     while i < observations.len()
-        invariant 0 <= i <= observations.len(),
+        invariant btree_map_inv(&changes), 0 <= i <= observations.len(),
             forall|path: Seq<char>| #[trigger] checkout_change_has_path(changes@, path)
                 == (checkout_change_has_path(before, path)
                     || checkout_failed_physical_prefix(observations@, i as int, path)),
@@ -3295,6 +3362,7 @@ pub fn checkout_parent_observation<E, F>(observation: Result<bool, E>, is_missin
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn checkout_components_finite<S, C, N>(next: N, rank: spec_fn(S) -> nat) -> bool
     where N: Fn(S) -> (S, Option<C>),
 {
@@ -3302,6 +3370,7 @@ pub open spec fn checkout_components_finite<S, C, N>(next: N, rank: spec_fn(S) -
 }
 
 #[verifier::opaque]
+#[verifier::prophetic]
 pub open spec fn checkout_physical_step<S, P, C, E, N, A, M>(
     before: (S, P, C), after: (S, P, C), next: N, append: A, metadata: M,
 ) -> bool
@@ -3313,6 +3382,7 @@ pub open spec fn checkout_physical_step<S, P, C, E, N, A, M>(
         && metadata.ensures((built,), (after.1, Ok::<bool, E>(true)))
 }
 
+#[verifier::prophetic]
 pub open spec fn checkout_physical_prefix<S, P, C, E, N, A, M>(
     states: Seq<(S, P, C)>, first: (S, P, C), next: N, append: A, metadata: M,
 ) -> bool
@@ -3325,6 +3395,7 @@ pub open spec fn checkout_physical_prefix<S, P, C, E, N, A, M>(
                 states[i], states[i + 1], next, append, metadata)
 }
 
+#[verifier::prophetic]
 pub open spec fn checkout_physical_terminal<S, P, C, E, N, A, M, F>(
     before: (S, P, C), built: P, following: (S, Option<C>),
     observed: Option<(P, Result<bool, E>)>,
@@ -3352,6 +3423,7 @@ pub open spec fn checkout_physical_terminal<S, P, C, E, N, A, M, F>(
         }
 }
 
+#[verifier::prophetic]
 pub open spec fn checkout_physical_result<S, P, C, E, N, A, M, F>(
     initial: S, root: P, next: N, append: A, metadata: M, is_missing: F,
     out: Result<Option<P>, E>,
@@ -3372,18 +3444,18 @@ pub open spec fn checkout_physical_result<S, P, C, E, N, A, M, F>(
 /// 逐组件构造路径；只查询父路径，首个非目录、缺失或错误立即终止。
 pub fn checkout_physical_path<S, P, C, E, N, A, M, F>(
     initial: S, root: P, next: N, append: A, metadata: M, is_missing: F,
+    #[cfg(verus_keep_ghost)] Ghost(rank): Ghost<spec_fn(S) -> nat>,
 ) -> (out: Result<Option<P>, E>)
     where N: Fn(S) -> (S, Option<C>), A: Fn(P, C) -> P,
           M: Fn(P) -> (P, Result<bool, E>), F: Fn(&E) -> bool,
     requires
         forall|source: S| #[trigger] next.requires((source,)),
-        exists|rank: spec_fn(S) -> nat| checkout_components_finite::<S, C, N>(next, rank),
+        checkout_components_finite::<S, C, N>(next, rank),
         forall|path: P, component: C| #[trigger] append.requires((path, component)),
         forall|path: P| #[trigger] metadata.requires((path,)),
         forall|error: &E| #[trigger] is_missing.requires((error,)),
     ensures checkout_physical_result(initial, root, next, append, metadata, is_missing, out),
 {
-    let ghost rank = choose|rank: spec_fn(S) -> nat| checkout_components_finite::<S, C, N>(next, rank);
     let first_observation = next(initial);
     let ghost first = first_observation;
     let (mut source, initial_part) = first_observation;
@@ -3536,6 +3608,7 @@ pub fn checkout_digest_matches(oid: &str, digest: Result<String, String>) -> (ou
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn checkout_entry_opened_result<F, FM, HF, C>(
     oid: Seq<char>, observed: CheckoutEntryMetadata, opened: Result<F, String>,
     metadata: FM, hash: HF, changed: C, out: Result<bool, String>,
@@ -3560,6 +3633,7 @@ pub open spec fn checkout_entry_opened_result<F, FM, HF, C>(
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn checkout_entry_observed_result<P, F, B, E, FE, R, HL, O, FM, HF, C>(
     mode: Seq<char>, oid: Seq<char>, path: P,
     observed: Result<CheckoutEntryMetadata, (bool, E)>, format_error: FE,
@@ -3597,6 +3671,7 @@ pub open spec fn checkout_entry_observed_result<P, F, B, E, FE, R, HL, O, FM, HF
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn checkout_entry_matches_result<P, F, B, E, L, M, FE, R, HL, O, FM, HF, C>(
     kind: Seq<char>, mode: Seq<char>, oid: Seq<char>,
     io: CheckoutEntryIo<L, M, FE, R, HL, O, FM, HF, C>, out: Result<bool, String>,
@@ -3622,6 +3697,7 @@ pub open spec fn checkout_entry_matches_result<P, F, B, E, L, M, FE, R, HL, O, F
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn checkout_entry_opened_callable<F, FM, HF, C>(
     observed: CheckoutEntryMetadata, file: F, metadata: FM, hash: HF, changed: C,
 ) -> bool
@@ -3639,6 +3715,7 @@ pub open spec fn checkout_entry_opened_callable<F, FM, HF, C>(
         })
 }
 
+#[verifier::prophetic]
 pub open spec fn checkout_entry_observed_callable<P, F, B, E, FE, R, HL, O, FM, HF, C>(
     mode: Seq<char>, path: P, observed: Result<CheckoutEntryMetadata, (bool, E)>,
     format_error: FE, read_link: R, hash_link: HL, open: O,
@@ -3669,6 +3746,7 @@ pub open spec fn checkout_entry_observed_callable<P, F, B, E, FE, R, HL, O, FM, 
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn checkout_entry_matches_callable<P, F, B, E, L, M, FE, R, HL, O, FM, HF, C>(
     kind: Seq<char>, mode: Seq<char>, io: CheckoutEntryIo<L, M, FE, R, HL, O, FM, HF, C>,
 ) -> bool
@@ -3837,6 +3915,7 @@ pub fn checkout_entry_matches<P, F, B, E, L, M, FE, R, HL, O, FM, HF, C>(
 }
 
 
+#[verifier::prophetic]
 pub open spec fn git_blob_match_result<'a, A, B>(
     oid: &str, size: usize, bytes: &'a [u8], sha1: A, sha256: B, matches: bool,
 ) -> bool
@@ -3956,6 +4035,7 @@ pub fn checkout_hash_complete(total: u64, size: u64) -> (out: Result<(), String>
 
 
 #[verifier::opaque]
+#[verifier::prophetic]
 pub open spec fn checkout_hash_stream_step<S, B, D, R, V, U>(
     before: (S, B, D, u64), after: (S, B, D, u64), size: u64,
     read: R, view: V, update: U,
@@ -3972,6 +4052,7 @@ pub open spec fn checkout_hash_stream_step<S, B, D, R, V, U>(
         && update.ensures((before.2, chunk), after.2)
 }
 
+#[verifier::prophetic]
 pub open spec fn checkout_hash_stream_prefix<S, B, D, R, V, U>(
     states: Seq<(S, B, D, u64)>, initial: (S, B, D, u64), size: u64,
     read: R, view: V, update: U,
@@ -3986,6 +4067,7 @@ pub open spec fn checkout_hash_stream_prefix<S, B, D, R, V, U>(
             #[trigger] checkout_hash_stream_step(states[i], states[i + 1], size, read, view, update))
 }
 
+#[verifier::prophetic]
 pub open spec fn checkout_hash_stream_terminal<S, B, D, R, F>(
     before: (S, B, D, u64), observation: (S, B, Result<usize, String>),
     size: u64, read: R, finalize: F, out: Result<String, String>,
@@ -4010,6 +4092,7 @@ pub open spec fn checkout_hash_stream_terminal<S, B, D, R, F>(
         }
 }
 
+#[verifier::prophetic]
 pub open spec fn checkout_hash_stream_result<S, B, D, R, V, U, F>(
     initial: (S, B, D, u64), size: u64,
     read: R, view: V, update: U, finalize: F, out: Result<String, String>,
@@ -4142,6 +4225,7 @@ pub fn copy_hash_advance(total: u64, count: usize) -> (out: Result<u64, String>)
 }
 
 #[verifier::opaque]
+#[verifier::prophetic]
 pub open spec fn copy_hash_stream_step<S, B, R, V, W, U>(
     before: (S, B, u64), after: (S, B, u64), read: R, view: V, write: W, update: U,
 ) -> bool
@@ -4157,6 +4241,7 @@ pub open spec fn copy_hash_stream_step<S, B, R, V, W, U>(
         && before.2 as int + count as int == after.2 as int
 }
 
+#[verifier::prophetic]
 pub open spec fn copy_hash_stream_prefix<S, B, R, V, W, U>(
     states: Seq<(S, B, u64)>, initial: (S, B, u64), read: R, view: V, write: W, update: U,
 ) -> bool
@@ -4169,6 +4254,7 @@ pub open spec fn copy_hash_stream_prefix<S, B, R, V, W, U>(
             #[trigger] copy_hash_stream_step(states[i], states[i + 1], read, view, write, update))
 }
 
+#[verifier::prophetic]
 pub open spec fn copy_hash_stream_terminal<S, B, R, V, W, U, F>(
     before: (S, B, u64), observation: (S, B, Result<usize, String>),
     read: R, view: V, write: W, update: U, finalize: F, out: Result<(String, u64), String>,
@@ -4202,6 +4288,7 @@ pub open spec fn copy_hash_stream_terminal<S, B, R, V, W, U, F>(
         }
 }
 
+#[verifier::prophetic]
 pub open spec fn copy_hash_stream_result<S, B, R, V, W, U, F>(
     initial: (S, B, u64), read: R, view: V, write: W, update: U, finalize: F,
     out: Result<(String, u64), String>,
@@ -4435,7 +4522,7 @@ proof fn git_tree_extend_valid_prefix(rows: Seq<&str>, count: int, row: GitTreeR
 proof fn git_tree_extend_prefix_map(tree: Map<TreePath, TreeEntry>, rows: Seq<&str>,
     count: int, inserted: TreePath, entry: TreeEntry, row: GitTreeRowBytes)
     requires
-        0 <= count < rows.len(), git_tree_prefix_map(tree, rows, count), tree.dom().finite(),
+        0 <= count < rows.len(), git_tree_prefix_map(tree, rows, count),
         git_tree_row_at(rows, count) == Ok::<GitTreeRowBytes, GitInventoryErrorView>(row),
         git_tree_entry_matches(inserted, entry, row), !tree.contains_key(inserted),
     ensures git_tree_prefix_map(tree.insert(inserted, entry), rows, count + 1),
@@ -4490,7 +4577,7 @@ proof fn git_tree_duplicate_error(tree: Map<TreePath, TreeEntry>, rows: Seq<&str
 /// 完整逐行解析：返回全部原字段，或首个失败；失败后的局部树不发布。
 pub fn parse_git_tree_rows<'a>(rows: &[&'a str]) -> (out: Result<Tree, GitInventoryError<'a>>)
     ensures match out {
-        Ok(tree) => git_tree_prefix_valid(rows@, rows.len() as int)
+        Ok(tree) => btree_map_inv(&tree) && git_tree_prefix_valid(rows@, rows.len() as int)
             && git_tree_prefix_map(tree@, rows@, rows.len() as int),
         Err(error) => exists|i: int| 0 <= i < rows.len() && git_tree_prefix_valid(rows@, i)
             && git_tree_error_at(rows@, i, error.view()),
@@ -4499,7 +4586,7 @@ pub fn parse_git_tree_rows<'a>(rows: &[&'a str]) -> (out: Result<Tree, GitInvent
     let mut tree = Tree::new();
     let mut i = 0;
     while i < rows.len()
-        invariant
+        invariant btree_map_inv(&tree),
             0 <= i <= rows.len(),
             git_tree_prefix_valid(rows@, i as int),
             git_tree_prefix_map(tree@, rows@, i as int),
@@ -4515,7 +4602,6 @@ pub fn parse_git_tree_rows<'a>(rows: &[&'a str]) -> (out: Result<Tree, GitInvent
         let key = TreePath::from_text(row.path);
         let ghost inserted = key;
         let ghost before = tree@;
-        proof { vstd::std_specs::btree::axiom_btree_map_view_finite_dom(tree); }
         let result = insert_git_tree_entry(&mut tree, key, row.mode, row.oid, row.kind);
         match result {
             Err(message) => {
@@ -4657,6 +4743,7 @@ pub open spec fn tree_merge_fields(a: Seq<(&TreePath, &TreeEntry)>,
 }
 
 /// 对任意完整路径，输出恰为该路径实际两端字段的零或一条变化。
+#[verifier::spinoff_prover]
 proof fn tree_merge_path_projection(a: Seq<(&TreePath, &TreeEntry)>,
     b: Seq<(&TreePath, &TreeEntry)>, i: int, j: int, path: Seq<char>)
     requires tree_rows_ordered(a), tree_rows_ordered(b),
@@ -4665,8 +4752,10 @@ proof fn tree_merge_path_projection(a: Seq<(&TreePath, &TreeEntry)>,
         == entry_delta_values(path, rows_entry(a, i, path), rows_entry(b, j, path)),
     decreases a.len() - i + b.len() - j,
 {
-    reveal_with_fuel(tree_merge_fields, 1);
+    hide(tree_merge_fields);
+    hide(Seq::filter);
     if i == a.len() && j == b.len() {
+        reveal_with_fuel(tree_merge_fields, 1);
         reveal_with_fuel(Seq::filter, 1);
         return;
     }
@@ -4689,7 +4778,9 @@ proof fn tree_merge_path_projection(a: Seq<(&TreePath, &TreeEntry)>,
     tree_merge_path_projection(a, b, ni, nj, path);
     let head = entry_delta_fields(key@, old_entry, new_entry);
     let rest = tree_merge_fields(a, b, ni, nj);
-    assert(tree_merge_fields(a, b, i, j) == head + rest);
+    assert(tree_merge_fields(a, b, i, j) == head + rest) by {
+        reveal_with_fuel(tree_merge_fields, 1);
+    }
     entry_delta_projection(key@, old_entry, new_entry, path);
     Seq::<DeltaFields>::filter_distributes_over_add(head, rest,
         delta_path_predicate(path));
@@ -4788,7 +4879,7 @@ proof fn tree_merge_ordered(a: Seq<(&TreePath, &TreeEntry)>,
 
 fn push_tree_change(out: &mut Vec<Delta>, path: &str,
     old_entry: Option<&TreeEntry>, new_entry: Option<&TreeEntry>)
-    ensures delta_records_view(out@) == delta_records_view(old(out)@)
+    ensures delta_records_view(final(out)@) == delta_records_view(old(out)@)
         + entry_delta_fields(path@, old_entry, new_entry),
 {
     match delta_for_entry(path, old_entry, new_entry) {
@@ -4911,6 +5002,7 @@ proof fn map_rows_entry(tree: Map<TreePath, TreeEntry>, rows: Seq<(&TreePath, &T
 }
 
 pub fn delta_for_trees(a: &Tree, b: &Tree) -> (out: Vec<Delta>)
+    requires btree_map_wf(a), btree_map_wf(b),
     ensures
         delta_fields_ordered(delta_records_view(out@)),
         forall|path: Seq<char>| #[trigger] delta_at_path(delta_records_view(out@), path)
@@ -5006,8 +5098,8 @@ pub fn append_finding(
     status: &mut WireStatus, findings: &mut Vec<Finding>, severity: WireStatus, finding: Finding,
 )
     ensures
-        *status == (if old(status).rank_spec() >= severity.rank_spec() { *old(status) } else { severity }),
-        findings@ == old(findings)@.push(finding),
+        *final(status) == (if old(status).rank_spec() >= severity.rank_spec() { *old(status) } else { severity }),
+        final(findings)@ == old(findings)@.push(finding),
 {
     *status = status.clone().maximum(severity);
     findings.push(finding);
@@ -5237,6 +5329,7 @@ pub open spec fn evidence_record_identity(entry: &Evidence) -> bool {
         vstd::utf8::encode_utf8(entry.sha256@))
 }
 
+#[verifier::prophetic]
 pub open spec fn evidence_hash_result<S, H>(
     state: S, bytes: Vec<u8>, expected: Seq<char>, hash: H,
     out: (S, Result<(), String>),
@@ -5264,6 +5357,7 @@ fn check_evidence_hash<S, H>(state: S, bytes: Vec<u8>, expected: &str, hash: H)
     } else { (after, Err("E_PROTOCOL: missing/tampered evidence".to_owned())) }
 }
 
+#[verifier::prophetic]
 pub open spec fn evidence_read_result<S, P, B, H>(
     state: S, path: &P, expected: Seq<char>, read: B, hash: H,
     out: (S, Result<(), String>),
@@ -5294,6 +5388,7 @@ fn check_evidence_read<S, P, B, H>(
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn evidence_file_result<S, P, F, B, H>(
     state: S, path: &P, expected: Seq<char>, is_file: F, read: B, hash: H,
     out: (S, Result<(), String>),
@@ -5324,6 +5419,7 @@ fn check_evidence_file<S, P, F, B, H>(
     } else { check_evidence_read(after, path, expected, read, hash) }
 }
 
+#[verifier::prophetic]
 pub open spec fn evidence_entry_result<S, P, R, F, B, H>(
     state: S, entry: &Evidence, resolve: R, is_file: F, read: B, hash: H,
     out: (S, Result<(), String>),
@@ -5370,6 +5466,7 @@ pub fn check_evidence_entry<S, P, R, F, B, H>(
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn evidence_prefix<S, P, R, F, B, H>(
     states: Seq<S>, initial: S, entries: Seq<Evidence>, resolve: R, is_file: F, read: B, hash: H,
 ) -> bool where R: Fn(S, &str) -> (S, Result<P, String>), F: Fn(S, &P) -> (S, bool),
@@ -5381,6 +5478,7 @@ pub open spec fn evidence_prefix<S, P, R, F, B, H>(
                 (states[i + 1], Ok::<(), String>(())))
 }
 
+#[verifier::prophetic]
 pub open spec fn evidence_sequence_result<S, P, R, F, B, H>(
     initial: S, entries: Seq<Evidence>, resolve: R, is_file: F, read: B, hash: H,
     out: (S, Result<(), String>),

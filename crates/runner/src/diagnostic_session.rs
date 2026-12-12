@@ -40,13 +40,13 @@ pub fn take_matching_front<T, F>(writers: &mut VecDeque<T>, matches: F) -> (orig
     where F: FnOnce(&T) -> bool,
     requires forall|v: &T| matches.requires((v,)),
     ensures if old(writers)@.len() == 0 {
-        original.is_none() && writers@ == old(writers)@
+        original.is_none() && final(writers)@ == old(writers)@
     } else {
         exists|matched: bool| #[trigger] matches.ensures((&old(writers)@[0],), matched) &&
             if matched {
                 original == Some(old(writers)@[0]) &&
-                    writers@ == old(writers)@.subrange(1, old(writers)@.len() as int)
-            } else { original.is_none() && writers@ == old(writers)@ }
+                    final(writers)@ == old(writers)@.subrange(1, old(writers)@.len() as int)
+            } else { original.is_none() && final(writers)@ == old(writers)@ }
     },
 {
     if writers.len() != 0 && matches(&writers[0]) { writers.pop_front() } else { None }

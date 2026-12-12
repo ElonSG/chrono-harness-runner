@@ -386,6 +386,7 @@ fn git_inventory_fields_keep_all_empty_fields_and_only_split_ascii_space() {
 }
 
 #[cfg_attr(not(verus_keep_ghost), test)]
+#[verifier::spinoff_prover]
 fn git_inventory_splitting_keeps_complete_multibyte_utf8() {
     let raw = "é\0é\0";
     proof {

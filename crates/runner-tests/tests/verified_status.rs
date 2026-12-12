@@ -23,7 +23,11 @@ use verus_builtin_macros::verus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
+use vstd::std_specs::btree::btree_map_inv;
+#[cfg(verus_keep_ghost)]
 use vstd::std_specs::cmp::OrdSpec;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::iter::IteratorSpec;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
@@ -834,6 +838,9 @@ fn snapshot_non_blob_tree_case(kind: &str, reusable: bool)
                 && policy::tree_rows_ordered(rows)
                 && export::rows_result(rows, initial, reusable, 0, false, &io, out);
         export_rows_count(rows);
+        broadcast use Set::lemma_map_contains;
+        assert(tree@.contains_pair(expected_key, tree@[expected_key]));
+        assert(tree@.dom() =~= set![expected_key]);
         assert(tree@.kv_pairs() =~= set![(expected_key, tree@[expected_key])]);
         assert(rows.len() == 1);
         assert(policy::tree_rows_view(rows).to_set().contains(policy::tree_rows_view(rows)[0]));
@@ -954,7 +961,8 @@ spec fn export_fixture_tree_keys(tree: Map<policy::TreePath, policy::TreeEntry>,
 }
 
 fn export_fixture_tree(middle_blob: bool) -> (out: policy::Tree)
-    ensures exists|ka: policy::TreePath, km: policy::TreePath, kz: policy::TreePath|
+    ensures btree_map_inv(&out),
+        exists|ka: policy::TreePath, km: policy::TreePath, kz: policy::TreePath|
         export_fixture_tree_keys(out@, middle_blob, ka, km, kz),
 {
     proof {
@@ -979,6 +987,10 @@ fn export_fixture_tree(middle_blob: bool) -> (out: policy::Tree)
     proof {
         reveal(export_fixture_tree_keys);
         assert(tree@.contains_key(ka) && tree@.contains_key(km) && tree@.contains_key(kz));
+        broadcast use Set::lemma_map_contains;
+        assert(tree@.contains_pair(ka, tree@[ka]));
+        assert(tree@.contains_pair(km, tree@[km]));
+        assert(tree@.contains_pair(kz, tree@[kz]));
         assert(tree@.kv_pairs() =~= set![(ka, tree@[ka]), (km, tree@[km]), (kz, tree@[kz])]);
         assert(policy::tree_entry_fields(&tree@[ka]) == ("100644"@, "a oid"@, "blob"@));
         assert(policy::tree_entry_fields(&tree@[km]) == ("100644"@, "m oid"@,
@@ -1012,6 +1024,7 @@ proof fn export_fixture_prefix_step<B, L, A, C, R, D, Y, W, G, O, F>(
     reveal(export::prefix);
 }
 
+#[verifier::prophetic]
 spec fn export_fx_regular_io<B, L, A, C, R, D, Y, W, G, O, F>(
     io: &export::SnapshotExportIo<B, L, A, C, R, D, Y, W, G, O, F>) -> bool
     where B: Fn(ExportFixture, &Vec<String>) -> (ExportFixture, Result<(), String>),
@@ -1152,8 +1165,8 @@ proof fn export_fixture_regular_step<B, L, A, C, R, D, Y, W, G, O, F>(
                 previous, limit, true, io, out),
         };
     assert(export_fx_read.ensures((created.0, relative), read));
-    if read.1 is Err {
-        assert(expected == 4);
+    assert((read.1 is Err) == (expected == 4));
+    if expected == 4 {
         assert(export_fx_fixed(out.0, state));
         assert(out.0.valid == state.valid);
         assert(out.0.current@ == relative@);
@@ -1206,7 +1219,8 @@ proof fn export_fixture_regular_step<B, L, A, C, R, D, Y, W, G, O, F>(
                     && io.permissions.ensures((changed.0, &path, changed.1), completed),
         };
     assert(export_fx_metadata.ensures((written.0, &path), metadata));
-    if metadata.1 is Err {
+    assert((metadata.1 is Err) == (expected == 8));
+    if expected == 8 {
         assert(export_fx_regular_effect(state, relative, previous, expected, out));
         return;
     }
@@ -2242,6 +2256,9 @@ fn registry_snapshot_completion_keeps_complete_documents_and_identity()
     let entry = "a/entry\0\n".to_owned();
     let effective = "b/目标é\0\n".to_owned();
     proof {
+        reveal(vstd::laws_cmp::obeys_cmp_ord);
+        reveal(vstd::laws_cmp::obeys_cmp_partial_ord);
+        assert(vstd::laws_cmp::obeys_cmp_deep_eq::<String>());
         reveal_strlit("a/entry\0\n"); reveal_strlit("b/目标é\0\n");
         assert(entry@.len() != effective@.len());
         assert(entry != effective);
@@ -3243,7 +3260,7 @@ fn tree_entry(mode: &str, oid: &str, kind: &str) -> (out: policy::TreeEntry)
 fn expect_tree_slot(
     tree: &policy::Tree, path: &policy::TreePath, mode: &str, oid: &str, kind: &str,
 )
-    requires tree@.contains_key(*path),
+    requires btree_map_inv(tree), tree@.contains_key(*path),
         policy::tree_entry_fields(&tree@[*path]) == (mode@, oid@, kind@),
 {
     proof { policy::tree_path_obeys_cmp(); }
@@ -3297,12 +3314,16 @@ fn git_tree_insert_preserves_other_paths_and_rejects_every_duplicate(a: &str, b:
 
     // 重新构造及 clone 都有独立存储；重复按全文判断，不按地址或条目字段判断。
     let same_path = policy::TreePath::from_text(a);
+    assert(tree@.contains_key(first) && first@ == same_path@);
+    assert(exists|key: policy::TreePath| #[trigger] tree@.contains_key(key) && key@ == same_path@);
     let out = policy::insert_git_tree_entry(&mut tree, same_path, "100755", "第二\0", "commit");
     expect_tree_duplicate(out);
     expect_status_true(tree.len() == 2);
     expect_tree_slot(&tree, &first, "100755", "第二\0", "commit");
     expect_tree_slot(&tree, &second, "", "", "tree");
     let same_path = first.clone();
+    assert(tree@.contains_key(first));
+    assert(exists|key: policy::TreePath| #[trigger] tree@.contains_key(key) && key@ == same_path@);
     let out = policy::insert_git_tree_entry(&mut tree, same_path, "100755", "第二\0", "commit");
     expect_tree_duplicate(out);
     expect_status_true(tree.len() == 2);
@@ -3546,13 +3567,18 @@ fn tree_parser_keeps_first_error_and_exact_path() {
 }
 
 fn expect_fixture_tree_member(tree: &policy::Tree, path: &str)
-    requires exists|key: policy::TreePath| tree@.contains_key(key) && key@ == path@
+    requires vstd::std_specs::btree::btree_map_wf(tree),
+        exists|key: policy::TreePath| tree@.contains_key(key) && key@ == path@
         && policy::tree_entry_fields(&tree@[key]) == ("100644"@,
             "0000000000000000000000000000000000000001"@, "blob"@),
 {
     proof { policy::tree_path_obeys_cmp(); }
     let mut iterator = tree.iter();
-    let ghost all = iterator@.1;
+    let ghost items = iterator.remaining();
+    let ghost all = items.unref();
+    let ghost mut consumed = 0int;
+    assert(all.map(|i: int, row: (policy::TreePath, policy::TreeEntry)| row.0)
+        =~= items.map_values(|row: (&policy::TreePath, &policy::TreeEntry)| *row.0));
     let ghost expected = choose|key: policy::TreePath| tree@.contains_key(key)
         && key@ == path@ && policy::tree_entry_fields(&tree@[key]) == ("100644"@,
             "0000000000000000000000000000000000000001"@, "blob"@);
@@ -3565,30 +3591,35 @@ fn expect_fixture_tree_member(tree: &policy::Tree, path: &str)
     let mut found = false;
     loop
         invariant
-            iterator@.1 == all, 0 <= iterator@.0 <= all.len(),
+            iterator.remaining() == items.skip(consumed), all == items.unref(), 0 <= consumed <= all.len(),
             all.to_set() == tree@.kv_pairs(),
             0 <= expected_index < all.len(), all[expected_index].0@ == path@,
             policy::tree_entry_fields(&all[expected_index].1) == ("100644"@,
                 "0000000000000000000000000000000000000001"@, "blob"@),
             vstd::std_specs::btree::increasing_seq(all.map(|i: int, row: (policy::TreePath, policy::TreeEntry)| row.0)),
-            found == (exists|i: int| 0 <= i < iterator@.0 && (#[trigger] all[i]).0@ == path@),
-        decreases all.len() - iterator@.0,
+            found == (exists|i: int| 0 <= i < consumed && (#[trigger] all[i]).0@ == path@),
+        decreases all.len() - consumed,
     {
         match iterator.next() {
             None => {
                 proof {
-                    assert(0 <= expected_index < iterator@.0);
-                    assert(exists|i: int| 0 <= i < iterator@.0 && (#[trigger] all[i]).0@ == path@);
+                    assert(0 <= expected_index < consumed);
+                    assert(exists|i: int| 0 <= i < consumed && (#[trigger] all[i]).0@ == path@);
                 }
                 expect_status_true(found); return;
             },
             Some((key, entry)) => {
+                proof {
+                    items.lemma_seq_skip_skip(consumed);
+                    consumed = consumed + 1;
+                    assert(iterator.remaining() =~= items.skip(consumed));
+                }
                 if scope_text::equal_text(key.as_str(), path) {
                     // 所有同路径键属于实际唯一键；预期完整字段独立写在此处。
                     proof {
                         policy::tree_path_obeys_cmp();
                         let j = expected_index;
-                        let k = iterator@.0 - 1;
+                        let k = consumed - 1;
                         let keys = all.map(|i: int, row: (policy::TreePath, policy::TreeEntry)| row.0);
                         vstd::std_specs::btree::axiom_increasing_seq_meaning(keys);
                         if j < k { assert(keys[j].cmp_spec(&keys[k]) is Less); }
@@ -3865,18 +3896,23 @@ spec fn fixture_tree(tree: Map<policy::TreePath, policy::TreeEntry>,
 }
 
 fn insert_tree_fixture(tree: &mut policy::Tree, path: &str, mode: &str, oid: &str, kind: &str)
-    ensures forall|entries: Map<Seq<char>, policy::TreeEntryFields>|
+    requires btree_map_inv(old(tree)),
+    ensures btree_map_inv(final(tree)),
+        forall|entries: Map<Seq<char>, policy::TreeEntryFields>|
         fixture_tree(old(tree)@, entries) && !entries.contains_key(path@)
-            ==> #[trigger] fixture_tree(tree@, entries.insert(path@, (mode@, oid@, kind@))),
+            ==> #[trigger] fixture_tree(final(tree)@, entries.insert(path@, (mode@, oid@, kind@))),
 {
     proof { policy::tree_path_obeys_cmp(); }
     let key = policy::TreePath::from_text(path);
     let ghost inserted = key;
-    tree.insert(key, tree_entry(mode, oid, kind));
+    let _result = policy::insert_git_tree_entry(tree, key, mode, oid, kind);
     proof {
         assert forall|entries: Map<Seq<char>, policy::TreeEntryFields>|
             fixture_tree(old(tree)@, entries) && !entries.contains_key(path@)
                 implies #[trigger] fixture_tree(tree@, entries.insert(path@, (mode@, oid@, kind@))) by {
+            assert forall|stored: policy::TreePath| #[trigger] old(tree)@.contains_key(stored)
+                implies stored@ != path@ by { assert(entries.contains_key(stored@)); }
+            assert(_result.is_ok());
             let expected = entries.insert(path@, (mode@, oid@, kind@));
             assert forall|key: policy::TreePath| tree@.contains_key(key) implies
                 expected.contains_key(key@) && policy::tree_entry_fields(&tree@[key]) == expected[key@] by {
@@ -4441,7 +4477,7 @@ fn retained_response_preserves_exact_status_errors() {
 }
 
 fn expect_checkout_path(changes: &policy::CheckoutChanges, path: &str, wanted: bool)
-    requires wanted == policy::checkout_change_has_path(changes@, path@),
+    requires btree_map_inv(changes), wanted == policy::checkout_change_has_path(changes@, path@),
 {
     let paths = policy::checkout_changed_paths(changes);
     let mut i: usize = 0;
@@ -4728,6 +4764,8 @@ fn checkout_physical_plan_marks_missing_stage_zero_without_a_file_probe() {
     let mut changed = policy::CheckoutChanges::new();
     let targets = policy::checkout_physical_targets(&tree, &lookup, &mut changed);
     proof {
+        broadcast use Set::lemma_map_contains;
+        assert(tree@.contains_pair(expected_key, tree@[expected_key]));
         assert(tree@.kv_pairs() =~= set![(expected_key, tree@[expected_key])]);
         assert(!policy::checkout_stage_zero(lookup@, expected_key.bytes())) by {
             assert forall|key: policy::GitIndexStage| lookup@.to_set().contains(key)
@@ -4771,6 +4809,10 @@ fn checkout_physical_plan_preserves_probe_order_and_complete_entry_fields() {
     proof {
         let a = (ka, tree@[ka]);
         let b = (kb, tree@[kb]);
+        broadcast use Set::lemma_map_contains;
+        assert(tree@.contains_pair(a.0, a.1));
+        assert(tree@.contains_pair(b.0, b.1));
+        assert(tree@.dom() =~= set![ka, kb]);
         assert(tree@.kv_pairs() =~= set![a, b]);
         assert(stages@.contains_key(policy::GitIndexStage { path: "a", stage: "0" }));
         assert(stages@.contains_key(policy::GitIndexStage { path: "b", stage: "0" }));
@@ -4855,14 +4897,14 @@ fn expect_index_stage_duplicate(out: Result<(), String>)
 }
 
 fn expect_index_stage_slot<'a>(stages: &policy::GitIndexStages<'a>, path: &'a str, stage: &'a str)
-    requires stages@.contains_key(policy::GitIndexStage { path, stage }),
+    requires btree_map_inv(stages), stages@.contains_key(policy::GitIndexStage { path, stage }),
 {
     proof { policy::git_index_stage_obeys_cmp(); }
     expect_status_true(stages.contains_key(&policy::GitIndexStage { path, stage }));
 }
 
 fn expect_index_lookup(stages: &policy::GitIndexStages<'_>, path: &str, stage: &str, expected: bool)
-    requires expected == (exists|key: policy::GitIndexStage| (#[trigger] stages@.contains_key(key))
+    requires btree_map_inv(stages), expected == (exists|key: policy::GitIndexStage| (#[trigger] stages@.contains_key(key))
         && key.path.spec_bytes() == path.spec_bytes() && key.stage.spec_bytes() == stage.spec_bytes()),
 {
     let lookup = policy::snapshot_git_index_stages(stages);
@@ -5005,6 +5047,8 @@ fn index_stage_insertion_keeps_all_paths_and_stages(a: &str, b: &str)
         broadcast use vstd::string::is_ascii_spec_bytes;
         assert(vstd::string::is_ascii("0") && vstd::string::is_ascii("1")
             && vstd::string::is_ascii("2") && vstd::string::is_ascii("3"));
+        assert("0".spec_bytes()[0] == 48 && "1".spec_bytes()[0] == 49
+            && "2".spec_bytes()[0] == 50 && "3".spec_bytes()[0] == 51);
     }
     let copied_a = a.to_owned();
     let copied_b = b.to_owned();
@@ -6885,7 +6929,10 @@ fn checkout_parent_fixture_run(count: u8, mode: u8) -> (out: Result<Option<Vec<u
         ensures observed.0 == path, checkout_parent_fixture_metadata_result(mode, path@, observed.1),
     { checkout_parent_fixture_metadata(mode, path) };
     assert(policy::checkout_components_finite::<u8, u8, _>(checkout_parent_fixture_next, |source: u8| source as nat));
-    assert(exists|rank: spec_fn(u8) -> nat| policy::checkout_components_finite::<u8, u8, _>(checkout_parent_fixture_next, rank));
+    #[cfg(verus_keep_ghost)]
+    let out = policy::checkout_physical_path(count, root, checkout_parent_fixture_next, checkout_parent_fixture_append,
+        metadata, checkout_parent_fixture_missing, Ghost(|source: u8| source as nat));
+    #[cfg(not(verus_keep_ghost))]
     let out = policy::checkout_physical_path(count, root, checkout_parent_fixture_next, checkout_parent_fixture_append,
         metadata, checkout_parent_fixture_missing);
     proof { checkout_parent_fixture_result(count, mode, original_root, metadata, out); }
@@ -7553,6 +7600,7 @@ fn registry_fixture_batch<P>(
     std::collections::BTreeMap<String, u64>), String>)
     where P: Fn(&[u8]) -> Result<u64, String>,
     requires vstd::laws_cmp::obeys_cmp::<String>(),
+        btree_map_inv(&bytes), btree_map_inv(&values),
         forall|i: int, raw: &[u8]| 0 <= i < originals.len()
             && policy::registry_batch_prefix(expected@, originals@, |raw: Seq<u8>| registry_decode_model(raw), i)
             && expected@[i]@ == originals@[i].0@ && raw@ == originals@[i].1@
@@ -7560,7 +7608,8 @@ fn registry_fixture_batch<P>(
         forall|raw: &[u8], result: Result<u64, String>|
             decode.requires((raw,)) && decode.ensures((raw,), result)
             ==> policy::registry_decoded_view(result) == registry_decode_model(raw@),
-    ensures policy::registry_batch_view(out) == policy::registry_batch_spec(
+    ensures out matches Ok((bs, vs)) ==> btree_map_inv(&bs) && btree_map_inv(&vs),
+        policy::registry_batch_view(out) == policy::registry_batch_spec(
         expected@, originals@, bytes@, values@, |raw: Seq<u8>| registry_decode_model(raw)),
 {
     #[cfg(verus_keep_ghost)]
@@ -7589,11 +7638,15 @@ fn expect_registry_pair(
     key: &String, original: &[u8], value: u64,
 )
     requires vstd::laws_cmp::obeys_cmp::<String>(),
+        btree_map_inv(bytes), btree_map_inv(values),
         bytes@.contains_key(*key), bytes@[*key]@ == original@,
         values@.contains_key(*key), values@[*key] == value,
 {
-    broadcast use {vstd::std_specs::btree::axiom_maps_deref_key_to_value,
-        vstd::std_specs::btree::axiom_contains_deref_key};
+    proof {
+        reveal(vstd::laws_cmp::obeys_cmp_ord);
+        reveal(vstd::laws_cmp::obeys_cmp_partial_ord);
+        assert(vstd::laws_cmp::obeys_cmp_deep_eq::<String>());
+    }
     match bytes.get(key) {
         Some(actual) => { expect_status_true(scope_text::equal_bytes(actual.as_slice(), original)); },
         None => { panic!(); },
@@ -7785,7 +7838,7 @@ fn registry_sequence_read(state: u8, path: &str) -> (out: (u8, Result<Vec<u8>, S
 }
 
 spec fn registry_sequence_bytes(bytes: Map<String, Vec<u8>>) -> Map<String, Seq<u8>> {
-    Map::new(|key: String| bytes.contains_key(key), |key: String| bytes[key]@)
+    Map::new(bytes.dom(), |key: String| bytes[key]@)
 }
 
 spec fn registry_sequence_view(out: (u8, Result<(std::collections::BTreeMap<String, Vec<u8>>,
@@ -7812,7 +7865,8 @@ spec fn registry_sequence_expected(paths: Seq<String>, at: int,
             Ok(raw) => match registry_decode_model(raw) {
                 Err(error) => ((at + 1) as u8, Err(error)),
                 Ok(value) => registry_sequence_expected(paths, at + 1,
-                    bytes.insert(paths[at], raw), values.insert(paths[at], value)),
+                    bytes.insert(policy::registry_stored_key(bytes.dom(), paths[at]), raw),
+                    values.insert(policy::registry_stored_key(values.dom(), paths[at]), value)),
             },
         }
     }
@@ -7849,9 +7903,10 @@ proof fn registry_sequence_fixture_step(paths: Seq<String>,
         path@ == paths[before.0 as int]@ && input@ == raw@
         && registry_sequence_read.ensures((before.0, path), (after.0, Ok::<Vec<u8>, String>(raw)))
         && decode_registry_fixture.ensures((input,), Ok::<u64, String>(value))
-        && after.1 == before.1.insert(paths[before.0 as int], raw)
-        && after.2 == before.2.insert(paths[before.0 as int], value);
-    registry_sequence_bytes_insert(before.1, paths[before.0 as int], raw);
+        && after.1 == before.1.insert(policy::registry_stored_key(before.1.dom(), paths[before.0 as int]), raw)
+        && after.2 == before.2.insert(policy::registry_stored_key(before.2.dom(), paths[before.0 as int]), value);
+    registry_sequence_bytes_facts(before.1);
+    registry_sequence_bytes_insert(before.1, policy::registry_stored_key(before.1.dom(), paths[before.0 as int]), raw);
     reveal_with_fuel(registry_sequence_expected, 1);
 }
 

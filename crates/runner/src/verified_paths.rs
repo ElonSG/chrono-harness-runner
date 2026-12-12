@@ -102,6 +102,7 @@ impl ArtifactDeclarationError {
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn artifact_path_observed<'a, T, F>(observe: F, row: &'a T) -> bool
     where F: Fn(&'a T) -> Option<&'a str>,
 {
@@ -276,6 +277,7 @@ impl<P, E> ParentPathFailure<P, E> {
 }
 
 /// 标准有限组件迭代器的接口合同；rank 只在证明中使用。
+#[verifier::prophetic]
 pub open spec fn component_steps_finite<S, C, N>(next: N, rank: spec_fn(S) -> nat) -> bool
     where N: Fn(S) -> (S, Option<C>),
 {
@@ -284,6 +286,7 @@ pub open spec fn component_steps_finite<S, C, N>(next: N, rank: spec_fn(S) -> na
             ==> rank(observed.0) < rank(source)
 }
 
+#[verifier::prophetic]
 pub open spec fn parent_path_continues<E, F>(observed: Result<bool, E>, is_missing: F) -> bool
     where F: Fn(&E) -> bool,
 {
@@ -294,6 +297,7 @@ pub open spec fn parent_path_continues<E, F>(observed: Result<bool, E>, is_missi
 }
 
 #[verifier::opaque]
+#[verifier::prophetic]
 pub open spec fn parent_path_step<S, P, C, E, N, A, M, F>(
     before: (S, P), after: (S, P), next: N, append: A, metadata: M, is_missing: F,
 ) -> bool
@@ -307,6 +311,7 @@ pub open spec fn parent_path_step<S, P, C, E, N, A, M, F>(
         && parent_path_continues(observation, is_missing)
 }
 
+#[verifier::prophetic]
 pub open spec fn parent_path_prefix<S, P, C, E, N, A, M, F>(
     states: Seq<(S, P)>, initial: (S, P), next: N, append: A, metadata: M, is_missing: F,
 ) -> bool
@@ -319,6 +324,7 @@ pub open spec fn parent_path_prefix<S, P, C, E, N, A, M, F>(
                 states[i], states[i + 1], next, append, metadata, is_missing)
 }
 
+#[verifier::prophetic]
 pub open spec fn parent_path_terminal<S, P, C, E, N, A, M, F>(
     last: (S, P), following: (S, Option<C>), built: Option<P>,
     observed: Option<(P, Result<bool, E>)>, next: N, append: A, metadata: M, is_missing: F,
@@ -344,6 +350,7 @@ pub open spec fn parent_path_terminal<S, P, C, E, N, A, M, F>(
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn parent_path_result<S, P, C, E, N, A, M, F>(
     initial: S, root: P, next: N, append: A, metadata: M, is_missing: F,
     out: Result<P, ParentPathFailure<P, E>>,
@@ -361,18 +368,18 @@ pub open spec fn parent_path_result<S, P, C, E, N, A, M, F>(
 /// 每个真实组件先追加、再观察；缺失继续，首个 symlink 或其他错误立即停止。
 pub fn no_symlink_path<S, P, C, E, N, A, M, F>(
     initial: S, root: P, next: N, append: A, metadata: M, is_missing: F,
+    #[cfg(verus_keep_ghost)] Ghost(rank): Ghost<spec_fn(S) -> nat>,
 ) -> (out: Result<P, ParentPathFailure<P, E>>)
     where N: Fn(S) -> (S, Option<C>), A: Fn(P, C) -> P,
           M: Fn(P) -> (P, Result<bool, E>), F: Fn(&E) -> bool,
     requires
         forall|source: S| #[trigger] next.requires((source,)),
-        exists|rank: spec_fn(S) -> nat| component_steps_finite::<S, C, N>(next, rank),
+        component_steps_finite::<S, C, N>(next, rank),
         forall|path: P, component: C| #[trigger] append.requires((path, component)),
         forall|path: P| #[trigger] metadata.requires((path,)),
         forall|error: &E| #[trigger] is_missing.requires((error,)),
     ensures parent_path_result(initial, root, next, append, metadata, is_missing, out),
 {
-    let ghost rank = choose|rank: spec_fn(S) -> nat| component_steps_finite::<S, C, N>(next, rank);
     let mut source = initial;
     let mut path = root;
     let ghost states = seq![(initial, root)];
@@ -521,6 +528,7 @@ impl<P, E, F> PublicationPathFailure<P, E, F> {
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn publication_observation_result<P, E, F, N>(
     observed: (P, Result<PublicationMetadata, E>), last: bool, missing: N,
     next: bool, out: Result<(), PublicationPathFailure<P, E, F>>,
@@ -544,6 +552,7 @@ pub open spec fn publication_observation_result<P, E, F, N>(
 }
 
 /// 有限组件的实际观察关系。缺失立即结束预检，不假设重复 IO 的结果相同。
+#[verifier::prophetic]
 pub open spec fn publication_preflight_result<C: Copy, P, E, F, A, M, N>(
     parts: Seq<C>, index: int, path: P, append: A, metadata: M, missing: N,
     out: Result<(), PublicationPathFailure<P, E, F>>,
@@ -630,6 +639,7 @@ pub fn publication_preflight<C: Copy, P, E, F, A, M, N>(
     Ok(())
 }
 
+#[verifier::prophetic]
 pub open spec fn publication_prepared<'a, P, E, F, Q, T, R, D, Z>(
     target: &'a T, parent: R, create: D, finish: Z, out: Result<P, PublicationPathFailure<P, E, F>>,
 ) -> bool

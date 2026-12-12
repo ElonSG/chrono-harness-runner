@@ -13,8 +13,8 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 
-const VERSION: &str = "0.2026.04.24.f8e1704";
-const COMMIT: &str = "f8e17045c4ac17a02e566b8997070f2eecc255be";
+const VERSION: &str = "0.2026.12.06.d8ac11a";
+const COMMIT: &str = "d8ac11accc6e2977d3f2b528d81cca437b47f18f";
 
 enum Failure {
     Child(u8),

@@ -136,6 +136,7 @@ pub enum JudgeOutcome<E> {
     Delivered(u8),
 }
 
+#[verifier::prophetic]
 pub open spec fn judge_publish_result<S, E, WE, O>(
     state: S, bytes: Vec<u8>, exit: u8, publish: O, out: (S, JudgeOutcome<E>),
 ) -> bool where O: FnOnce(S, Vec<u8>) -> (S, Result<(), WE>),
@@ -146,6 +147,7 @@ pub open spec fn judge_publish_result<S, E, WE, O>(
             Ok(_) => JudgeOutcome::<E>::Delivered(exit) }
 }
 
+#[verifier::prophetic]
 pub open spec fn judge_encode_result<S, P, E, WE, C, O>(
     state: S, response: P, exit: u8, encode: C, publish: O, out: (S, JudgeOutcome<E>),
 ) -> bool where C: FnOnce(S, P) -> (S, Result<Vec<u8>, E>),
@@ -157,6 +159,7 @@ pub open spec fn judge_encode_result<S, P, E, WE, C, O>(
             Ok(bytes) => judge_publish_result(after, bytes, exit, publish, out) }
 }
 
+#[verifier::prophetic]
 pub open spec fn judge_evaluation_result<S, Q, P, E, WE, J, C, O>(
     state: S, request: Q, judge: J, encode: C, publish: O, out: (S, JudgeOutcome<E>),
 ) -> bool where J: FnOnce(S, Q) -> (S, P, u8),
@@ -168,6 +171,7 @@ pub open spec fn judge_evaluation_result<S, Q, P, E, WE, J, C, O>(
         && judge_encode_result(after, response, exit, encode, publish, out)
 }
 
+#[verifier::prophetic]
 pub open spec fn judge_decode_result<S, Q, P, E, WE, D, J, C, O>(
     state: S, bytes: Vec<u8>, decode: D, judge: J, encode: C, publish: O, out: (S, JudgeOutcome<E>),
 ) -> bool where D: FnOnce(S, Vec<u8>) -> (S, Result<Q, E>),
@@ -181,6 +185,7 @@ pub open spec fn judge_decode_result<S, Q, P, E, WE, D, J, C, O>(
 }
 
 /// 状态逐阶段转交；规范保留真实接口观察、完整载荷和首错停止后的状态。
+#[verifier::prophetic]
 pub open spec fn judge_protocol_result<S, Q, P, E, RE, WE, R, D, J, C, O>(
     initial: S, read: R, decode: D, judge: J, encode: C, publish: O,
     out: (S, JudgeOutcome<E>),

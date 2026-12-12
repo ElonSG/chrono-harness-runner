@@ -26,10 +26,10 @@ pub fn shallow_file_reply<T,E>(read: Result<T,(bool,E)>, empty: T)
 pub fn retain_shallow_read<T, F: FnOnce() -> T>(records: &mut Vec<T>, bound: bool, record: F)
     requires bound ==> record.requires(()),
     ensures
-        !bound ==> records@ == old(records)@,
-        bound ==> records@.len() == old(records)@.len() + 1,
-        bound ==> records@.drop_last() == old(records)@,
-        bound ==> record.ensures((), records@.last()),
+        !bound ==> final(records)@ == old(records)@,
+        bound ==> final(records)@.len() == old(records)@.len() + 1,
+        bound ==> final(records)@.drop_last() == old(records)@,
+        bound ==> record.ensures((), final(records)@.last()),
 {
     if bound {
         records.push(record());
