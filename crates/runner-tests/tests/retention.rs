@@ -10707,6 +10707,45 @@ fn removal_session_refuses_overlaps_and_holds_each_selected_path_until_eof() {
 }
 
 #[test]
+fn transient_removal_outside_producers_keeps_the_lease_and_leaves_no_checkout_files() {
+    if !isolated_capability_test(
+        "transient_removal_outside_producers_keeps_the_lease_and_leaves_no_checkout_files",
+    ) {
+        return;
+    }
+    let h = host(256, 16);
+    let root = h.path();
+    fs::create_dir(root.join("target")).unwrap();
+    let guard = retained_artifacts::retention::external_removal_guard(root, "target")
+        .unwrap()
+        .unwrap();
+    let address = root
+        .join(".chrono-harness/state/output-retention-v1/paths")
+        .join(chrono_harness::sha256(b"target"));
+    let entries: Vec<_> = fs::read_dir(&address)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].is_dir());
+    assert!(fs::read_dir(&entries[0]).unwrap().next().is_none());
+    assert!(
+        chrono_harness::ownership::DirectoryLease::acquire_local(&address, true, None)
+            .unwrap()
+            .is_none()
+    );
+    inventory(root).maintain_explicit().unwrap();
+    guard.stable().unwrap();
+    drop(guard);
+    fs::write(address.join("unrelated"), b"keep").unwrap();
+    let _result = inventory(root).maintain_explicit();
+    assert_eq!(fs::read(address.join("unrelated")).unwrap(), b"keep");
+    fs::remove_file(address.join("unrelated")).unwrap();
+    inventory(root).maintain_explicit().unwrap();
+    assert!(!address.exists());
+}
+
+#[test]
 fn external_removal_exclusion_survives_handoff_to_its_native_child() {
     if !isolated_capability_test("external_removal_exclusion_survives_handoff_to_its_native_child")
     {

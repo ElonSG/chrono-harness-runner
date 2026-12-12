@@ -5643,7 +5643,7 @@ pub fn external_removal_guards(
     if paths.is_empty() || paths.len() > inventory.policy.max_related_outputs {
         return Err("external removal scope is empty or exceeds capacity".into());
     }
-    let exclusion = inventory.removal_gate(&paths)?;
+    let exclusion = inventory.external_removal_gate(&paths)?;
     inventory.stable(&exclusion)?;
     Ok(Some(RemovalGuard {
         inventory,
