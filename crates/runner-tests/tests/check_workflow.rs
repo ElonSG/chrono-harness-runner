@@ -70,9 +70,9 @@ fn matches_cargo_adapter(index: usize, digest: &String) -> (accepted: bool)
         || (index == 1 && digest@ == "f6dd3c053f336068a22b42188d319850cd8d9c7125c313adfe87409b9d5398e2"@)
         || (index == 2 && digest@ == "69b87b313d737103ef268ab02945da283797cf81504586990902041bdf96b106"@)
         || (index == 3 && digest@ == "1646602eecb49349d36163bf98c02f237d5972ac799d7873b83b98232b6abe60"@)
-        || (index == 4 && digest@ == "bdd994ae3d36cd75571cf561f214ae9b0b22d478e954730ce285fb24d97b8f84"@)
-        || (index == 5 && digest@ == "21cd965ec1cea9a35c613ccf97a89416fa42f18cb4740da3b5ba8b4e3ecdef37"@)
-        || (index == 6 && digest@ == "d4a410b2ec3c1a86cf15141e1d507b9675af9f47d36f7529ae847bf5265750d4"@)
+        || (index == 4 && digest@ == "e49e6a5aea0d31513e26d75ea263abd514aa887c3bc7d2de8a9e43cfb5e25bae"@)
+        || (index == 5 && digest@ == "2b9383a3830bf54b788032aa804bc2502dc027e4a987ecd7ab89cef0a20faae2"@)
+        || (index == 6 && digest@ == "ed1f4675f37ffc3ceb9aa0d64b6abc34870104a3aac753e974f59dddbde7851f"@)
         || (index == 7 && digest@ == "c6357be7816f6d5cc0d93b9c5214a2bf3daf04a11ddf6da0574b40953bfedb88"@)
         || (index == 8 && digest@ == "d5c14466b7dbba522e266eb6a98f4f4867532ecb8a945b97c96873eae6e3baf6"@)
         || (index == 9 && digest@ == "7e87a7f85c93b1e625cbb1f3747bd114336727afa7efa03e0c906656f756f2ee"@)),
@@ -82,9 +82,9 @@ fn matches_cargo_adapter(index: usize, digest: &String) -> (accepted: bool)
         1 => *digest == "f6dd3c053f336068a22b42188d319850cd8d9c7125c313adfe87409b9d5398e2".to_string(),
         2 => *digest == "69b87b313d737103ef268ab02945da283797cf81504586990902041bdf96b106".to_string(),
         3 => *digest == "1646602eecb49349d36163bf98c02f237d5972ac799d7873b83b98232b6abe60".to_string(),
-        4 => *digest == "bdd994ae3d36cd75571cf561f214ae9b0b22d478e954730ce285fb24d97b8f84".to_string(),
-        5 => *digest == "21cd965ec1cea9a35c613ccf97a89416fa42f18cb4740da3b5ba8b4e3ecdef37".to_string(),
-        6 => *digest == "d4a410b2ec3c1a86cf15141e1d507b9675af9f47d36f7529ae847bf5265750d4".to_string(),
+        4 => *digest == "e49e6a5aea0d31513e26d75ea263abd514aa887c3bc7d2de8a9e43cfb5e25bae".to_string(),
+        5 => *digest == "2b9383a3830bf54b788032aa804bc2502dc027e4a987ecd7ab89cef0a20faae2".to_string(),
+        6 => *digest == "ed1f4675f37ffc3ceb9aa0d64b6abc34870104a3aac753e974f59dddbde7851f".to_string(),
         7 => *digest == "c6357be7816f6d5cc0d93b9c5214a2bf3daf04a11ddf6da0574b40953bfedb88".to_string(),
         8 => *digest == "d5c14466b7dbba522e266eb6a98f4f4867532ecb8a945b97c96873eae6e3baf6".to_string(),
         9 => *digest == "7e87a7f85c93b1e625cbb1f3747bd114336727afa7efa03e0c906656f756f2ee".to_string(),
