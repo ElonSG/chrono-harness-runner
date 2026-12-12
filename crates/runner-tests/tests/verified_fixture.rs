@@ -8,6 +8,9 @@ extern crate chrono_identifiers as identifiers;
 #[path = "support/isolated_capability.rs"]
 mod isolation;
 #[cfg(verus_keep_ghost)]
+#[path = "support/native_executable.rs"]
+mod native_executable;
+#[cfg(verus_keep_ghost)]
 #[path = "protocol_v1.rs"]
 mod protocol;
 #[cfg(verus_keep_ghost)]
