@@ -129,6 +129,11 @@ enum Operation {
         process: Value,
         request_git_facts: Option<Value>,
     },
+    ProcessTrace {
+        process: Option<Value>,
+        request_git_facts: Option<Value>,
+        unavailable: Option<String>,
+    },
     ExpandRecord {
         record: Value,
     },
@@ -239,6 +244,24 @@ impl Operation {
                 Ok(
                     json!({"stdout_bytes":process.stdout_bytes,"stderr_bytes":process.stderr_bytes,"failure":process.failure,"exit_code":process.exit_code}),
                 )
+            }
+            Operation::ProcessTrace {
+                process,
+                request_git_facts,
+                unavailable,
+            } => {
+                if let Some(gap) = unavailable {
+                    if process.is_some()
+                        || request_git_facts.is_some()
+                        || !matches!(gap.as_str(), "restricted" | "expired" | "missing")
+                    {
+                        return Err("E_PROCESS_TRACE: inconsistent availability".into());
+                    }
+                    return Ok(json!({"state":"unknown","gap":gap}));
+                }
+                let process = process.ok_or("E_PROCESS_TRACE: missing receipt")?;
+                process_trace(process, request_git_facts.as_ref().unwrap_or(&Value::Null))
+                    .map_err(|_| "E_PROCESS_TRACE: inconsistent receipt".into())
             }
             Operation::ExpandRecord { record } => crate::full::expand_record(&record),
             Operation::ObserveRecord { record } => {
@@ -354,6 +377,51 @@ impl Operation {
             }
         }
     }
+}
+
+#[cfg(not(verus_keep_ghost))]
+fn process_trace(process: Value, facts: &Value) -> Result<Value, String> {
+    let process = crate::full::resolve_git_process(process, facts)?;
+    let p = crate::ProcessResult::deserialize(crate::full::expand_process(&process)?)
+        .map_err(|e| e.to_string())?;
+    let digest = |s: &str| {
+        s.len() == 64
+            && s.bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    };
+    if !digest(&p.stdin_sha256)
+        || !digest(&p.sha256)
+        || crate::sha256(&p.stdout_bytes) != p.stdout_sha256
+        || crate::sha256(&p.stderr_bytes) != p.stderr_sha256
+        || p.stdin_write.as_ref().is_some_and(|w| {
+            !digest(&w.sha256)
+                || (w.bytes == 0 && w.sha256 != crate::sha256(&[]))
+                || (w.complete && w.sha256 != p.stdin_sha256)
+                || (w.complete && w.errno.is_some())
+        })
+    {
+        return Err("invalid process digests".into());
+    }
+    // No command, environment, paths or untrusted error text leave this projection.
+    let code = p
+        .failure_record
+        .as_ref()
+        .map(|f| f.error.code.as_str())
+        .filter(|code| {
+            code.starts_with("E_PROCESS")
+                && code.len() <= 64
+                && code.bytes().all(|b| b == b'_' || b.is_ascii_uppercase())
+        });
+    Ok(json!({
+        "state":"observed","executable_sha256":p.sha256,"launcher_pid":p.launcher_pid,
+        "child_pid":p.child_pid,"declared_stdin_sha256":p.stdin_sha256,
+        "stdin_write":p.stdin_write,"stdin_read":"unknown",
+        "stdout_sha256":p.stdout_sha256,"stderr_sha256":p.stderr_sha256,
+        "stdout_complete":p.stdout_complete,"stderr_complete":p.stderr_complete,
+        "exit_code":p.exit_code,"exit_signal":p.exit_signal,
+        "owned_work_joined":p.owned_work_joined,"failure_code":code,
+        "failure_sha256":p.failure.map(|error| crate::sha256(error.as_bytes())),
+    }))
 }
 
 #[cfg(not(verus_keep_ghost))]

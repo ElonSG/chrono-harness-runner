@@ -28,6 +28,17 @@
       }
     },
     {
+      "path": ".chrono-harness/criterion-bindings.json",
+      "owner": "runner",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": [],
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
+    },
+    {
       "path": "spec/catalog.json",
       "owner": "runner",
       "surface": "documentation",

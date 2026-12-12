@@ -249,6 +249,14 @@ pub struct Response {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg(not(verus_keep_ghost))]
+pub struct StdinWrite {
+    pub bytes: usize,
+    pub sha256: String,
+    pub complete: bool,
+    pub errno: Option<i32>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg(not(verus_keep_ghost))]
 pub struct ProcessResult {
     pub argv: Vec<String>,
     pub cwd: PathBuf,
@@ -258,6 +266,9 @@ pub struct ProcessResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ownership_fds: Option<String>,
     pub stdin_sha256: String,
+    /// Bytes accepted by the pipe. This does not establish a child read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdin_write: Option<StdinWrite>,
     pub stdout_bytes: Vec<u8>,
     pub stderr_bytes: Vec<u8>,
     #[serde(default)]
@@ -1598,10 +1609,18 @@ fn run_process_inner_with_stdout(
             drop(stdin);
             None
         } else {
-            let input = input.to_vec();
             Some(scope.spawn(move || {
                 let mut stdin = stdin;
-                stdin.write_all(&input)
+                let mut written = 0;
+                while written < input.len() {
+                    match stdin.write(&input[written..]) {
+                        Ok(0) => return (written, Err(std::io::ErrorKind::WriteZero.into())),
+                        Ok(n) => written += n,
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(e) => return (written, Err(e)),
+                    }
+                }
+                (written, Ok(()))
             }))
         };
         let exceeded = Arc::new(AtomicBool::new(false));
@@ -1917,9 +1936,40 @@ fn run_process_inner_with_stdout(
         );
         let stdout_result = stdout.join();
         let stderr_result = stderr.join();
-        if let Some(writer) = writer {
-            let _ = writer.join();
-        }
+        let delivery = writer.map(|w| w.join()).unwrap_or(Ok((0, Ok(()))));
+        let (stdin_write, stdin_error) = match delivery {
+            Err(_) => (
+                None,
+                Some(Failure::new("E_PROCESS_STDIN", "stdin writer panicked")),
+            ),
+            Ok((bytes, result)) => {
+                let sha256 = if bytes == input.len() {
+                    stdin_sha256.clone()
+                } else {
+                    sha256(&input[..bytes])
+                };
+                let write = StdinWrite {
+                    bytes,
+                    sha256,
+                    complete: result.is_ok(),
+                    errno: result.as_ref().err().and_then(|e| e.raw_os_error()),
+                };
+                // A child can finish successfully without consuming its entire input.
+                let error = result
+                    .err()
+                    .filter(|e| e.kind() != std::io::ErrorKind::BrokenPipe)
+                    .map(|e| {
+                        Failure::wrap(
+                            "E_PROCESS_STDIN",
+                            format!("stdin write: {e}"),
+                            NativeIoError::new(e),
+                        )
+                        .at("written", bytes)
+                        .at("requested", input.len())
+                    });
+                (Some(write), error)
+            }
+        };
         let a = stdout_result.map_err(|_| "stdout reader panicked")?;
         let b = stderr_result.map_err(|_| "stderr reader panicked")?;
         if exceeded.load(Ordering::Relaxed)
@@ -1938,6 +1988,7 @@ fn run_process_inner_with_stdout(
         }
         for error in publication_failure
             .into_iter()
+            .chain(stdin_error)
             .chain(a.failures)
             .chain(b.failures)
         {
@@ -1972,6 +2023,7 @@ fn run_process_inner_with_stdout(
             environment,
             ownership_fds,
             stdin_sha256,
+            stdin_write,
             stdout_sha256: sha256(&a),
             stderr_sha256: sha256(&b),
             stdout: String::from_utf8_lossy(&a).into_owned(),

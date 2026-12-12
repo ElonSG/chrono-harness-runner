@@ -35,6 +35,16 @@ CI 输入生产者可用 `validate-preparation-request` 核对当前检出的请
 
 开发机可在现有 `chrono-harness retention --host-root . --request PATH` 的 `maintain` 请求中选定成功的本地检查报告，例如 `{"operation":"maintain","expire_local_check_slots":[".chrono-harness/state/collection/check.json"]}`。宿主需启用有限的 `max_lifetime_seconds`，维护按当前发布格式校验入口。完整报告须与封存的成功原件逐字节相同，`retained-reference/v2` 的引用须匹配原件路径和摘要。读取入口与原件共用本轮字节预算。保留期限从原件创建时计算。维护在到期后核对当前代际、发布状态、持有者及读者，释放已结束的本地入口，普通回收随后清理无引用的原件。需要长期使用的结果应在窗口内转存；有外部交接义务的结果沿已有交接流程。每个槽位的处置由本轮 `local_check_slots` 报告，后续维护可重试。
 
+## 从失败定位进程
+
+用 chrono-ci 的 `trace-run-v1` 找到运行、生产尝试和单元。按 `operations[].source` 的文件和 JSON 指针取出当次操作，核对 `operation`、`receipt.plan`、`receipt.digest` 和原始 `status`。每次尝试各保留自己的来源。重试沿用旧产物时仍以生产尝试为准。按同一操作分别查看首次失败和后续尝试。
+
+向 `chrono-harness judge-evidence-v1` 逐行发送 JSON，指定 `operation` 为 `process-trace`，将该项 `receipt.process` 放入 `process`。Git 引用还需传入原请求的 `request_git_facts`。退出 0 表示协议服务正常，逐行查看 `Ok` 或 `Err`。查询核对原始输出摘要，仅返回进程标识、摘要、流完整性、错误码、退出和收尾状态。按同一来源可在有权读取时回查完整首错。
+
+`declared_stdin_sha256` 标识计划输入。新回执的 `stdin_write` 给出管道接受的字节数、前缀摘要、完成标志与系统错误号。子进程可以主动关闭输入并正常退出。旧回执无写入证据时返回 null。`stdin_read` 保持 unknown。只有输入观察明确绑定这次操作时，才能另行认定实际读取。作业内出现文件不能证明这一点。
+
+调用方按原保管政策决定访问范围。受限、过期或缺件时省略原件，改传 `unavailable` 的 `restricted`、`expired` 或 `missing`，结果只有 unknown 及对应缺口。查询不读取路径、不恢复原件、不重跑任务。
+
 ## 使用
 
 在仓库根运行 `cargo build --locked --package chrono-harness`，再运行 `target/debug/chrono-harness --help`。日志和报告的位置由调用宿主选择。
