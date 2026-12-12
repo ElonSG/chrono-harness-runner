@@ -254,6 +254,8 @@ impl SweepReport {
 pub(super) struct Object {
     schema: String,
     directory_identity: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    volume_attachment: Option<String>,
     policy_sha256: String,
     id: String,
     path: String,
@@ -274,6 +276,8 @@ struct Role {
     observation: Option<ObservationOrder>,
     schema: String,
     directory_identity: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    volume_attachment: Option<String>,
     role: String,
     ids: Vec<String>,
     attached: BTreeSet<String>,
@@ -616,6 +620,7 @@ impl Inventory {
             observation: None,
             schema: "chrono-retained-role/v2".into(),
             directory_identity: identity(&directory)?,
+            volume_attachment: self.volume_attachment.clone(),
             role: consumer.into(),
             ids: vec![],
             attached: BTreeSet::new(),
@@ -1027,6 +1032,7 @@ impl Inventory {
             let matches = if marker_name == "record.json" {
                 self.read_metadata::<Role>(&marker)?.is_some_and(|role| {
                     role.schema == "chrono-retained-role/v2"
+                        && role.volume_attachment == self.volume_attachment
                         && role.directory_identity == dir_id
                         && role.ids.is_empty()
                         && role.attached.is_empty()
@@ -2547,6 +2553,9 @@ impl Inventory {
         if record.directory_identity != identity(directory)? {
             return Err(changed("directory_identity"));
         }
+        if record.volume_attachment != self.volume_attachment {
+            return Err(changed("volume_attachment"));
+        }
         if let Some(output) = &record.output {
             if output.id != id {
                 return Err(changed("output.id"));
@@ -2605,6 +2614,9 @@ impl Inventory {
         }
         if identity(directory)? != r.directory_identity {
             return Err(changed("directory_identity"));
+        }
+        if r.volume_attachment != self.volume_attachment {
+            return Err(changed("volume_attachment"));
         }
         Ok(())
     }
@@ -3106,6 +3118,7 @@ impl Inventory {
                 observation: None,
                 schema: "chrono-retained-role/v2".into(),
                 directory_identity: identity(&directory)?,
+                volume_attachment: self.volume_attachment.clone(),
                 role: role.clone(),
                 ids: vec![],
                 attached: BTreeSet::new(),
@@ -3145,6 +3158,7 @@ impl Inventory {
                 Object {
                     schema: "chrono-retained-output/v2".into(),
                     directory_identity: identity(&directory)?,
+                    volume_attachment: self.volume_attachment.clone(),
                     policy_sha256: sha256(&self.policy_bytes),
                     id: id.clone(),
                     path: path.clone(),

@@ -1971,6 +1971,8 @@ fn sweep_identifies_replaced_directories_and_inconsistent_declarations() {
     for (consumer, field) in [
         (false, "directory_identity"),
         (true, "directory_identity"),
+        (false, "volume_attachment"),
+        (true, "volume_attachment"),
         (false, "output.path"),
         (true, "schema"),
     ] {
@@ -2002,7 +2004,9 @@ fn sweep_identifies_replaced_directories_and_inconsistent_declarations() {
             fs::copy(moved.join("record.json"), &path).unwrap();
         } else {
             let mut record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            if consumer {
+            if field == "volume_attachment" {
+                record["volume_attachment"] = json!("different-attachment");
+            } else if consumer {
                 record["schema"] = json!("unknown");
             } else {
                 record["output"]["path"] = json!("unrelated");
