@@ -32,11 +32,12 @@
             "crates/runner-tests/tests/verified_release.rs",
             "crates/runner/src/verified_git_binding.rs",
             "crates/runner-tests/tests/verified_git_binding.rs",
-            "crates/runner-tests/tests/verified_fixture.rs"
+            "crates/runner-tests/tests/verified_fixture.rs",
+            "crates/runner-tests/tests/verified_identifiers.rs"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         },
         "verify_registered_git_trace": {
@@ -57,8 +58,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         },
         "verify_release": {
@@ -79,8 +80,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         },
         "verify_coverage_endpoints": {
@@ -101,8 +102,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         },
         "verify_coverage_endpoints_tests": {
@@ -123,8 +124,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         },
         "verify_roadmap_adapters": {
@@ -145,8 +146,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         },
         "verify_check_workflow": {
@@ -167,8 +168,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         },
         "verify_git_object_ids": {
@@ -189,8 +190,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         },
         "verify_process_ownership_exit": {
@@ -211,8 +212,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         },
         "verify_report_paths": {
@@ -233,8 +234,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         },
         "verify_report_paths_tests": {
@@ -255,8 +256,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         },
         "verify_maintenance_notice": {
@@ -277,8 +278,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         },
         "verify_maintenance_notice_tests": {
@@ -299,8 +300,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         },
         "verify_cargo_root_bindings": {
@@ -321,8 +322,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         }
       }
@@ -349,8 +350,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         }
       }
@@ -377,8 +378,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         }
       }
@@ -405,8 +406,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         }
       }
@@ -433,8 +434,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         }
       }
@@ -461,8 +462,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         }
       }
@@ -489,8 +490,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         }
       }
@@ -517,8 +518,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.12.06.d8ac11a",
+            "commit": "d8ac11accc6e2977d3f2b528d81cca437b47f18f"
           }
         }
       }

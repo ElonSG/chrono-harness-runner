@@ -9,16 +9,16 @@ verus! {
 pub trait GuardObserver<D,R,E> {
     spec fn observations(&self) -> Seq<(D,Result<R,E>)>;
     fn observe(&mut self, declaration: D) -> (out: Result<R,E>)
-        ensures self.observations() == old(self).observations().push((declaration,out));
+        ensures final(self).observations() == old(self).observations().push((declaration,out));
 }
 
 pub fn observe_declared_guard<D,R,E,O: GuardObserver<D,R,E>>(declaration: Option<D>, observer: &mut O)
     -> (out: Result<Option<R>,E>)
     ensures match declaration {
-        None => observer.observations() == old(observer).observations() && out == Ok::<Option<R>,E>(None),
+        None => final(observer).observations() == old(observer).observations() && out == Ok::<Option<R>,E>(None),
         Some(d) => match out {
-            Ok(Some(r)) => observer.observations() == old(observer).observations().push((d,Ok::<R,E>(r))),
-            Err(e) => observer.observations() == old(observer).observations().push((d,Err::<R,E>(e))),
+            Ok(Some(r)) => final(observer).observations() == old(observer).observations().push((d,Ok::<R,E>(r))),
+            Err(e) => final(observer).observations() == old(observer).observations().push((d,Err::<R,E>(e))),
             Ok(None) => false,
         },
     },

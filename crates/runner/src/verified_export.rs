@@ -24,6 +24,7 @@ pub struct SnapshotExportIo<B, L, A, C, R, D, Y, W, G, O, F> {
     pub permissions: F,
 }
 
+#[verifier::prophetic]
 pub open spec fn callable<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(io: &SnapshotExportIo<B, L, A, C, R, D, Y, W, G, O, F>) -> bool
     where B: Fn(S, &Vec<String>) -> (S, Result<(), String>),
     L: Fn(S, &String) -> (S, Result<P, String>),
@@ -89,6 +90,7 @@ fn finish_count<S>(total: u64, observed: (S, Result<(), String>))
     (state, match result { Err(error) => Err(error), Ok(()) => Ok(total) })
 }
 
+#[verifier::prophetic]
 pub open spec fn regular_result<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(
     state: S, path: &P, bytes: Vec<u8>, io: &SnapshotExportIo<B, L, A, C, R, D, Y, W, G, O, F>,
     out: (S, Result<(), String>)) -> bool
@@ -149,6 +151,7 @@ pub fn regular<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(
     (io.permissions)(changed.0, path, changed.1)
 }
 
+#[verifier::prophetic]
 pub open spec fn symbolic_result<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(
     state: S, path: &P, bytes: Vec<u8>, supported: bool, io: &SnapshotExportIo<B, L, A, C, R, D, Y, W, G, O, F>,
     out: (S, Result<(), String>)) -> bool
@@ -205,6 +208,7 @@ pub fn symbolic<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(
     (io.symlink)(state, path, text)
 }
 
+#[verifier::prophetic]
 pub open spec fn payload_result<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(
     state: S, path: &P, mode: &String, bytes: Vec<u8>, previous: u64,
     limit: u64, supported: bool, io: &SnapshotExportIo<B, L, A, C, R, D, Y, W, G, O, F>, out: (S, Result<u64, String>),
@@ -280,6 +284,7 @@ pub fn payload<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn read_result<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(
     state: S, path: &P, relative: &String, mode: &String, previous: u64,
     limit: u64, supported: bool, io: &SnapshotExportIo<B, L, A, C, R, D, Y, W, G, O, F>, out: (S, Result<u64, String>),
@@ -328,6 +333,7 @@ pub fn read_file<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(
     payload(state, path, mode, bytes, previous, limit, supported, io)
 }
 
+#[verifier::prophetic]
 pub open spec fn parent_result<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(
     state: S, path: &P, relative: &String, mode: &String, previous: u64,
     limit: u64, supported: bool, io: &SnapshotExportIo<B, L, A, C, R, D, Y, W, G, O, F>, out: (S, Result<u64, String>),
@@ -344,13 +350,13 @@ pub open spec fn parent_result<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(
     O: Fn(S, M, bool) -> (S, M),
     F: Fn(S, &P, M) -> (S, Result<(), String>)
 {
-    exists|parent: (S, Option<P>)| io.parent.ensures((state, path), parent)
+    exists|parent: (S, Option<P>)| #[trigger] io.parent.ensures((state, path), parent)
         && match parent.1 {
             None => out.0 == parent.0 && match out.1 {
                 Err(error) => error@ == "snapshot parent"@, _ => false,
             },
             Some(directory) => exists|created: (S, Result<(), String>)|
-                io.create_parent.ensures((parent.0, directory), created) && match created.1 {
+                #[trigger] io.create_parent.ensures((parent.0, directory), created) && match created.1 {
                     Err(error) => out == (created.0, Err::<u64, String>(error)),
                     Ok(()) => read_result(created.0, path, relative, mode, previous, limit, supported, io, out),
                 },
@@ -388,6 +394,7 @@ pub fn parent_file<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(
     read_file(state, path, relative, mode, previous, limit, supported, io)
 }
 
+#[verifier::prophetic]
 pub open spec fn file_result<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(
     state: S, relative: &String, kind: &String, mode: &String, previous: u64,
     limit: u64, supported: bool, io: &SnapshotExportIo<B, L, A, C, R, D, Y, W, G, O, F>, out: (S, Result<u64, String>),
@@ -469,6 +476,7 @@ pub fn prefetch_paths(rows: &Vec<(&TreePath, &TreeEntry)>) -> (paths: Vec<String
     paths
 }
 
+#[verifier::prophetic]
 pub open spec fn prefix<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(
     rows: Seq<(&TreePath, &TreeEntry)>, states: Seq<(S, u64)>, source: S,
     limit: u64, supported: bool, io: &SnapshotExportIo<B, L, A, C, R, D, Y, W, G, O, F>,
@@ -492,6 +500,7 @@ pub open spec fn prefix<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(
                 limit, supported, io, (states[i + 1].0, Ok::<u64, String>(states[i + 1].1)))
 }
 
+#[verifier::prophetic]
 pub open spec fn files_result<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(
     rows: Seq<(&TreePath, &TreeEntry)>, source: S, limit: u64, supported: bool,
     io: &SnapshotExportIo<B, L, A, C, R, D, Y, W, G, O, F>, out: (S, Result<(), String>),
@@ -582,6 +591,7 @@ pub fn files<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(
     out
 }
 
+#[verifier::prophetic]
 pub open spec fn rows_result<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(
     rows: Seq<(&TreePath, &TreeEntry)>, source: S, reusable: bool, limit: u64, supported: bool,
     io: &SnapshotExportIo<B, L, A, C, R, D, Y, W, G, O, F>, out: (S, Result<(), String>),
@@ -625,7 +635,7 @@ pub fn snapshot<S, P, M, B, L, A, C, R, D, Y, W, G, O, F>(
     G: Fn(S, &P) -> (S, Result<M, String>),
     O: Fn(S, M, bool) -> (S, M),
     F: Fn(S, &P, M) -> (S, Result<(), String>)
-    requires callable(io),
+    requires callable(io), vstd::std_specs::btree::btree_map_wf(tree),
     ensures exists|rows: Seq<(&TreePath, &TreeEntry)>|
         tree_rows_view(rows).to_set() == tree@.kv_pairs() && tree_rows_ordered(rows)
             && rows_result(rows, source, reusable, limit, supported, io, out),

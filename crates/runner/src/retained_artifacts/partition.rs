@@ -26,6 +26,7 @@ pub open spec fn output_edge_matches(row: (&str, &[String]), source: Seq<char>,
         && (#[trigger] row.1@[i])@ == target
 }
 
+#[verifier::prophetic]
 pub open spec fn output_reference_trace<'a, T, F>(outputs: &'a [T], observe: F,
     source: Seq<char>, target: Seq<char>, found: bool,
     trace: Seq<(&'a str, &'a [String])>) -> bool
@@ -97,17 +98,25 @@ pub fn metadata_only_retirement(retiring: bool, disposing: bool, sealed: bool,
 pub fn metadata_path_ready(metadata_only: bool, references: &[String],
     loaded: &BTreeSet<String>) -> (ready: bool)
     requires vstd::laws_cmp::obeys_cmp::<String>(),
+        vstd::std_specs::btree::btree_set_inv(loaded),
     ensures ready == (metadata_only && forall|i: int| 0 <= i < references@.len()
-        ==> loaded@.contains(#[trigger] references@[i])),
+        ==> loaded.deep_view().contains(#[trigger] references@[i]@)),
 {
+    broadcast use vstd::std_specs::btree::lemma_btree_set_contains_ensures_if_obeys_cmp_deep_eq;
+    proof {
+        reveal(vstd::laws_cmp::obeys_cmp_ord);
+        reveal(vstd::laws_cmp::obeys_cmp_partial_ord);
+        assert(vstd::laws_cmp::obeys_cmp_deep_eq::<String>());
+    }
     if !metadata_only { return false; }
     let mut index = 0;
     while index < references.len()
         invariant
-            vstd::laws_cmp::obeys_cmp::<String>(),
+            vstd::laws_cmp::obeys_cmp::<String>(), vstd::laws_cmp::obeys_cmp_deep_eq::<String>(),
+            vstd::std_specs::btree::btree_set_inv(loaded),
             0 <= index <= references@.len(),
             forall|i: int| 0 <= i < index
-                ==> loaded@.contains(#[trigger] references@[i]),
+                ==> loaded.deep_view().contains(#[trigger] references@[i]@),
         decreases references@.len() - index,
     {
         if !loaded.contains(&references[index]) { return false; }

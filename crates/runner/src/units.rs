@@ -37,7 +37,11 @@ use crate::{CheckConfig, relative_path};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(verus_keep_ghost)]
+use vstd::std_specs::btree::{btree_map_wf, btree_set_inv};
+#[cfg(verus_keep_ghost)]
 use vstd::std_specs::cmp::OrdSpec;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::iter::IteratorSpec;
 
 #[cfg(not(verus_keep_ghost))]
 pub const PROTOCOL: &str = "chrono-ci-judge/v2";
@@ -76,6 +80,16 @@ pub use crate::verified_status::scopes::Scope;
 pub struct Unit {
     pub tests: Vec<String>,
     pub report_path: String,
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+impl DeepView for Unit {
+    type V = (Seq<Seq<char>>, Seq<char>);
+    open spec fn deep_view(&self) -> Self::V {
+        (self.tests.deep_view(), self.report_path@)
+    }
+}
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -124,19 +138,25 @@ pub struct FullReportInput {
 }
 
 verus! {
-pub open spec fn intersects(tests: Seq<String>, selected: Set<String>) -> bool {
-    exists|i: int| 0 <= i < tests.len() && selected.contains(#[trigger] tests[i])
+pub open spec fn intersects(tests: Seq<String>, selected: Set<Seq<char>>) -> bool {
+    exists|i: int| 0 <= i < tests.len() && selected.contains(#[trigger] tests[i]@)
 }
 
 fn unit_is_required(tests: &[String], selected: &BTreeSet<String>) -> (found: bool)
-    requires vstd::laws_cmp::obeys_cmp::<String>(),
-    ensures found == intersects(tests@, selected@),
+    requires vstd::laws_cmp::obeys_cmp::<String>(), btree_set_inv(selected),
+    ensures found == intersects(tests@, selected.deep_view()),
 {
     broadcast use vstd::std_specs::btree::group_btree_axioms;
+    proof {
+        reveal(vstd::laws_cmp::obeys_cmp_ord);
+        reveal(vstd::laws_cmp::obeys_cmp_partial_ord);
+        assert(vstd::laws_cmp::obeys_cmp_deep_eq::<String>());
+    }
     let mut i = 0;
     while i < tests.len()
         invariant i <= tests.len(), vstd::laws_cmp::obeys_cmp::<String>(),
-            forall|j: int| 0 <= j < i ==> !selected@.contains(#[trigger] tests@[j]),
+            btree_set_inv(selected), vstd::laws_cmp::obeys_cmp_deep_eq::<String>(),
+            forall|j: int| 0 <= j < i ==> !selected.deep_view().contains(#[trigger] tests@[j]@),
         decreases tests.len() - i,
     {
         if selected.contains::<String>(&tests[i]) { return true; }
@@ -147,36 +167,48 @@ fn unit_is_required(tests: &[String], selected: &BTreeSet<String>) -> (found: bo
 
 /// BTreeMap supplies the registered order. A shared selected test can require several units.
 pub fn required(units: &BTreeMap<String, Unit>, selected: &BTreeSet<String>) -> (out: Vec<String>)
-    requires vstd::laws_cmp::obeys_cmp::<String>(),
+    requires vstd::laws_cmp::obeys_cmp::<String>(), btree_map_wf(units), btree_set_inv(selected),
     ensures
         forall|id: String| #[trigger] out@.contains(id) == (units@.contains_key(id)
-            && intersects(units@[id].tests@, selected@)),
+            && intersects(units@[id].tests@, selected.deep_view())),
         forall|i: int, j: int| #![trigger out@[i], out@[j]] 0 <= i < j < out.len()
             ==> (out@[i]).cmp_spec(&(out@[j])) is Less,
 {
     broadcast use vstd::std_specs::btree::group_btree_axioms;
     let mut iter = units.iter();
-    let ghost rows = iter@.1;
+    let ghost items = iter.remaining();
+    let ghost rows = items.unref();
+    let ghost mut consumed = 0int;
     let ghost keys = rows.map(|i: int, row: (String, Unit)| row.0);
-    proof { vstd::std_specs::btree::axiom_increasing_seq_meaning(keys); }
+    proof {
+        assert(keys =~= items.map_values(|row: (&String, &Unit)| *row.0));
+        vstd::std_specs::btree::axiom_increasing_seq_meaning(keys);
+    }
     let mut out: Vec<String> = Vec::new();
     let ghost mut positions: Seq<int> = Seq::empty();
     loop
         invariant
-            vstd::laws_cmp::obeys_cmp::<String>(), iter@.1 == rows, 0 <= iter@.0 <= rows.len(),
+            vstd::laws_cmp::obeys_cmp::<String>(), btree_set_inv(selected),
+            iter.remaining() == items.skip(consumed), rows == items.unref(),
+            0 <= consumed <= rows.len(),
             rows.to_set() == units@.kv_pairs(), keys == rows.map(|i: int, row: (String, Unit)| row.0),
             forall|i: int, j: int| #![trigger keys[i], keys[j]] 0 <= i < j < rows.len() ==> (keys[i]).cmp_spec(&(keys[j])) is Less,
             positions.len() == out.len(),
-            forall|j: int| 0 <= j < out.len() ==> 0 <= #[trigger] positions[j] < iter@.0
-                && out@[j] == rows[positions[j]].0 && intersects(rows[positions[j]].1.tests@,selected@),
+            forall|j: int| 0 <= j < out.len() ==> 0 <= #[trigger] positions[j] < consumed
+                && out@[j] == rows[positions[j]].0 && intersects(rows[positions[j]].1.tests@,selected.deep_view()),
             forall|i: int, j: int| #![trigger positions[i], positions[j]] 0 <= i < j < positions.len() ==> positions[i] < positions[j],
-            forall|i: int| 0 <= i < iter@.0 && intersects((#[trigger] rows[i]).1.tests@, selected@)
+            forall|i: int| 0 <= i < consumed && intersects((#[trigger] rows[i]).1.tests@, selected.deep_view())
                 ==> out@.contains(rows[i].0),
-        decreases rows.len() - iter@.0,
+        decreases rows.len() - consumed,
     {
-        let ghost pos = iter@.0;
+        let ghost pos = consumed;
         match iter.next() {
             Some((id, unit)) => {
+                proof {
+                    items.lemma_seq_skip_skip(consumed);
+                    consumed = consumed + 1;
+                    assert(iter.remaining() =~= items.skip(consumed));
+                }
                 let ghost earlier = out@;
                 if unit_is_required(&unit.tests, selected) {
                     let ghost before = positions;
@@ -186,8 +218,8 @@ pub fn required(units: &BTreeMap<String, Unit>, selected: &BTreeSet<String>) -> 
                         positions = positions.push(pos);
                         assert(*id == rows[pos].0 && *unit == rows[pos].1);
                         assert forall|j: int| 0 <= j < out.len() implies
-                            0 <= #[trigger] positions[j] < iter@.0 && out@[j] == rows[positions[j]].0
-                            && intersects(rows[positions[j]].1.tests@,selected@) by {
+                            0 <= #[trigger] positions[j] < consumed && out@[j] == rows[positions[j]].0
+                            && intersects(rows[positions[j]].1.tests@,selected.deep_view()) by {
                             if j < before.len() { assert(positions[j] == before[j] && out@[j] == earlier[j]); }
                         }
                         assert forall|i: int, j: int| #![trigger positions[i], positions[j]]
@@ -197,7 +229,7 @@ pub fn required(units: &BTreeMap<String, Unit>, selected: &BTreeSet<String>) -> 
                         }
                     }
                 }
-                assert forall|i:int| 0 <= i < iter@.0 && intersects((#[trigger] rows[i]).1.tests@, selected@)
+                assert forall|i:int| 0 <= i < consumed && intersects((#[trigger] rows[i]).1.tests@, selected.deep_view())
                     implies out@.contains(rows[i].0) by {
                     if i < pos {
                         assert(earlier.contains(rows[i].0));
@@ -205,14 +237,14 @@ pub fn required(units: &BTreeMap<String, Unit>, selected: &BTreeSet<String>) -> 
                         assert(out@[at] == earlier[at]);
                     } else {
                         assert(i == pos && rows[i].0 == *id && rows[i].1 == *unit);
-                        assert(intersects(unit.tests@, selected@));
+                        assert(intersects(unit.tests@, selected.deep_view()));
                         assert(earlier.len() < out.len() && out@[earlier.len() as int] == rows[i].0);
                     }
                 }
             }
             None => {
                 assert forall|id: String| #[trigger] out@.contains(id) ==
-                    (units@.contains_key(id) && intersects(units@[id].tests@, selected@)) by {
+                    (units@.contains_key(id) && intersects(units@[id].tests@, selected.deep_view())) by {
                     if out@.contains(id) {
                         let j = choose|j: int| 0 <= j < out.len() && out@[j] == id;
                         let row = rows[positions[j]];

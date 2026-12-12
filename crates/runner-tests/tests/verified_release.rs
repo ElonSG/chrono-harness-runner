@@ -29,9 +29,11 @@ verus! {
 #[cfg(verus_keep_ghost)]
 fn collection_selects_all_and_only_owners(units: &std::collections::BTreeMap<String, policy::Unit>,
     selected: &std::collections::BTreeSet<String>, owner: String, other: String, shared: String)
-    requires vstd::laws_cmp::obeys_cmp::<String>(), units@.contains_key(owner),
+    requires vstd::laws_cmp::obeys_cmp::<String>(),
+        vstd::std_specs::btree::btree_map_wf(units), vstd::std_specs::btree::btree_set_inv(selected),
+        units@.contains_key(owner),
         units@.contains_key(other), units@[owner].tests@.contains(shared),
-        units@[other].tests@.contains(shared), selected@.contains(shared),
+        units@[other].tests@.contains(shared), selected.deep_view().contains(shared@),
 {
     let result = policy::required(units, selected);
     assert(result@.contains(owner) && result@.contains(other));
@@ -42,8 +44,10 @@ fn collection_skips_empty_and_unselected_registrations(
     units: &std::collections::BTreeMap<String, policy::Unit>,
     selected: &std::collections::BTreeSet<String>, id: String,
 )
-    requires vstd::laws_cmp::obeys_cmp::<String>(), !units@.contains_key(id)
-        || (forall|i:int| 0 <= i < units@[id].tests.len() ==> !selected@.contains(#[trigger] units@[id].tests@[i])),
+    requires vstd::laws_cmp::obeys_cmp::<String>(),
+        vstd::std_specs::btree::btree_map_wf(units), vstd::std_specs::btree::btree_set_inv(selected),
+        !units@.contains_key(id)
+        || (forall|i:int| 0 <= i < units@[id].tests.len() ==> !selected.deep_view().contains(#[trigger] units@[id].tests@[i]@)),
 {
     let result = policy::required(units, selected);
     assert(!result@.contains(id));
@@ -171,12 +175,18 @@ fn unit_test_selection_keeps_only_the_chosen_registration(
         vstd::laws_cmp::obeys_cmp::<String>(),
         identifiers::identifier(vstd::utf8::encode_utf8(example@)),
         identifiers::identifier(vstd::utf8::encode_utf8(harness@)),
-        example != harness,
-        example_test != harness_test,
+        example@ != harness@,
+        example_test@ != harness_test@,
 {
     use policy::{judge_evidence::unit_tests, units::Unit};
     use std::collections::{BTreeMap, BTreeSet};
 
+    broadcast use vstd::std_specs::btree::group_btree_axioms;
+    proof {
+        reveal(vstd::laws_cmp::obeys_cmp_ord);
+        reveal(vstd::laws_cmp::obeys_cmp_partial_ord);
+        assert(vstd::laws_cmp::obeys_cmp_deep_eq::<String>());
+    }
     let mut units = BTreeMap::new();
     units.insert(example.clone(), Unit {
         tests: vec![example_test.clone(), example_test.clone()],
@@ -190,15 +200,23 @@ fn unit_test_selection_keeps_only_the_chosen_registration(
     selected.insert(harness_test.clone());
     selected.insert(example_test.clone());
 
+    broadcast use vstd::seq_lib::lemma_seq_contains_after_push;
+    assert(units.deep_view()[example@].0 =~= seq![example_test@, example_test@]);
+    assert(units.deep_view()[harness@].0 =~= seq![harness_test@]);
+    assert(selected.deep_view() =~= set![example_test@, harness_test@]);
+    assert(selected.deep_view().filter(|name: Seq<char>| units.deep_view()[example@].0.contains(name))
+        =~= set![example_test@]);
+    assert(selected.deep_view().filter(|name: Seq<char>| units.deep_view()[harness@].0.contains(name))
+        =~= set![harness_test@]);
     let example_tests = unit_tests(&example, &units, &selected);
     assert(example_tests is Ok);
-    assert(example_tests->Ok_0@ =~= Set::new(|test: &String| *test == example_test));
+    assert(example_tests->Ok_0.deep_view() =~= set![example_test@]);
     let harness_tests = unit_tests(&harness, &units, &selected);
     assert(harness_tests is Ok);
-    assert(harness_tests->Ok_0@ =~= Set::new(|test: &String| *test == harness_test));
+    assert(harness_tests->Ok_0.deep_view() =~= set![harness_test@]);
 
     let empty = unit_tests(&example, &units, &BTreeSet::new());
-    assert(empty is Ok && empty->Ok_0@ =~= Set::<&String>::empty());
+    assert(empty is Ok && empty->Ok_0.deep_view() =~= Set::<Seq<char>>::empty());
 }
 
 #[cfg(verus_keep_ghost)]
@@ -210,9 +228,10 @@ fn unit_test_selection_distinguishes_invalid_and_unknown_units(
     requires
         vstd::laws_cmp::obeys_cmp::<String>(),
         !identifiers::identifier(vstd::utf8::encode_utf8(invalid@)),
-        units@.contains_key(*invalid),
+        vstd::std_specs::btree::btree_map_inv(units), vstd::std_specs::btree::btree_set_inv(selected),
+        units.deep_view().contains_key(invalid@),
         identifiers::identifier(vstd::utf8::encode_utf8(unknown@)),
-        !units@.contains_key(*unknown),
+        !units.deep_view().contains_key(unknown@),
 {
     use policy::judge_evidence::unit_tests;
 
@@ -995,6 +1014,12 @@ fn metadata_path_readiness_preserves_empty_vacuity_and_the_retirement_guard()
 fn metadata_path_readiness_rejects_missing_first_middle_and_last_references()
     requires vstd::laws_cmp::obeys_cmp::<String>(),
 {
+    broadcast use vstd::std_specs::btree::lemma_btree_set_insert_ensures_if_obeys_cmp_deep_eq;
+    proof {
+        reveal(vstd::laws_cmp::obeys_cmp_ord);
+        reveal(vstd::laws_cmp::obeys_cmp_partial_ord);
+        assert(vstd::laws_cmp::obeys_cmp_deep_eq::<String>());
+    }
     let first = "first".to_owned();
     let middle = "middle".to_owned();
     let last = "last".to_owned();
@@ -1026,6 +1051,12 @@ fn metadata_path_readiness_rejects_missing_first_middle_and_last_references()
 fn metadata_path_readiness_keeps_full_text_duplicates_and_unrelated_loaded_edges()
     requires vstd::laws_cmp::obeys_cmp::<String>(),
 {
+    broadcast use vstd::std_specs::btree::lemma_btree_set_insert_ensures_if_obeys_cmp_deep_eq;
+    proof {
+        reveal(vstd::laws_cmp::obeys_cmp_ord);
+        reveal(vstd::laws_cmp::obeys_cmp_partial_ord);
+        assert(vstd::laws_cmp::obeys_cmp_deep_eq::<String>());
+    }
     let empty = "".to_owned();
     let embedded = "a\0\n".to_owned();
     let prefix = "a".to_owned();

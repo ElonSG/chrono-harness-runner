@@ -635,11 +635,11 @@ impl DeferredOriginal {
     { Self { pending: None } }
 
     pub fn defer(&mut self, id: String)
-        ensures self.pending_id() == Some(id),
+        ensures final(self).pending_id() == Some(id),
     { self.pending = Some(id); }
 
     pub fn take(&mut self) -> (id: Option<String>)
-        ensures id == old(self).pending_id(), self.pending_id().is_none(),
+        ensures id == old(self).pending_id(), final(self).pending_id().is_none(),
     {
         let mut id = None;
         core::mem::swap(&mut id, &mut self.pending);

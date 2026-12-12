@@ -75,6 +75,7 @@ pub fn continuity_paths<T: InventoryPath>(
     out
 }
 
+#[verifier::prophetic]
 pub open spec fn source_pipeline_result<S, P, C, N, T, R, E, O, V>(
     initial: S, previous: P, candidate: C, paths: N, observe: O, validate: V,
     out: (S, Result<R, E>),

@@ -500,7 +500,10 @@ fn parent_fixture_run(count: u8, mode: u8)
         ensures out.0 == path, parent_fixture_observation(mode, path@, out.1),
     { parent_fixture_metadata(mode, path) };
     assert(policy::component_steps_finite::<u8, u8, _>(parent_fixture_next, |source: u8| source as nat));
-    assert(exists|rank: spec_fn(u8) -> nat| policy::component_steps_finite::<u8, u8, _>(parent_fixture_next, rank));
+    #[cfg(verus_keep_ghost)]
+    let out = policy::no_symlink_path(count, root, parent_fixture_next, parent_fixture_append,
+        metadata, parent_fixture_missing, Ghost(|source: u8| source as nat));
+    #[cfg(not(verus_keep_ghost))]
     let out = policy::no_symlink_path(count, root, parent_fixture_next, parent_fixture_append,
         metadata, parent_fixture_missing);
     proof { parent_fixture_result(count, mode, original_root, metadata, out); }

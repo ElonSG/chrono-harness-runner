@@ -60,6 +60,7 @@ pub fn valid_maintenance_policy_fields(schema: &str, directory: &str, socket: &s
         && valid_maintenance_location(directory, true) && valid_maintenance_location(socket, false)
 }
 
+#[verifier::prophetic]
 pub open spec fn policy_validation_result<'a, S, A, B>(source: S,
     schema: &str, directory: &'a str, socket: &'a str,
     directory_check: A, socket_check: B, out: (S, Result<(), String>)) -> bool
@@ -135,6 +136,7 @@ pub open spec fn hint_send_completion<S>(source: S, bytes: usize,
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn hint_send_result<S, T, O, B, W>(source: S, bytes: usize,
     open: O, nonblocking: B, send: W, out: (S, Result<(), String>)) -> bool
     where O: FnOnce(S) -> (S, Result<T, String>),

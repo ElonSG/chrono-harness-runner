@@ -51,7 +51,7 @@ CI 输入生产者可用 `validate-preparation-request` 核对当前检出的请
 
 ## 验证
 
-在仓库根运行 `mise exec -- ./check.sh`。干净的开发分支按本地 `origin/dev` 与候选的共同祖先选择已登记检查，已合入的候选使用第一父提交。指定推送或 PR 的基线时使用 `CHRONO_CHECK_BASE="$base_oid" mise exec -- ./check.sh`。工作树中有未提交改动时，执行格式、锁定构建、原生测试及整 crate 证明。Rust 固定为 1.95.0，Verus 固定为 0.2026.04.24.f8e1704。开发检查使用该分发包中的 `cargo-verus`。本地入口需要 Python 3.8+ 和支持 BSD flock 的本地文件系统。宿主调用固定版本的 chrono-host-bootstrap native-scratch。每次原生检查在本工作树的 `target/native-checks/` 下独占一个目录；标准错误会输出路径。原生编译和 Verus 结束并释放租约后，成功目录立即清理。自选 `CARGO_TARGET_DIR` 由调用者管理，应放在本工具的专用目录以外。
+在仓库根运行 `mise exec -- ./check.sh`。干净的开发分支按本地 `origin/dev` 与候选的共同祖先选择已登记检查，已合入的候选使用第一父提交。指定推送或 PR 的基线时使用 `CHRONO_CHECK_BASE="$base_oid" mise exec -- ./check.sh`。工作树中有未提交改动时，执行格式、锁定构建、原生测试及整 crate 证明。Rust 固定为 1.100.1，Verus 固定为 0.2026.12.06.d8ac11a。开发检查使用该分发包中的 `cargo-verus`。本地入口需要 Python 3.8+ 和支持 BSD flock 的本地文件系统。宿主调用固定版本的 chrono-host-bootstrap native-scratch。每次原生检查在本工作树的 `target/native-checks/` 下独占一个目录；标准错误会输出路径。原生编译和 Verus 结束并释放租约后，成功目录立即清理。自选 `CARGO_TARGET_DIR` 由调用者管理，应放在本工具的专用目录以外。
 
 失败和中断的可重建目录默认保留 24 小时。需要保存的诊断应在窗口内复制到其他存储，读回并核对摘要。失败从进程返回时计时，中断按目录最后一次修改时间计时。检查进程及继承租约的子进程仍在使用时，维护跳过该目录。在仓库根运行 `./check.sh --maintain`，可回收已经到期且租约已释放的目录。
 

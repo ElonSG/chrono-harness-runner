@@ -378,9 +378,9 @@ pub fn finish_component(parts: &mut Vec<Vec<u8>>, word: Vec<u8>) -> (accepted: b
     ensures
         accepted <==> component_step(dependency_values(old(parts)@), word@).is_some(),
         accepted ==> component_step(dependency_values(old(parts)@), word@)
-            == Some(dependency_values(parts@)),
-        !accepted ==> parts@ == old(parts)@,
-        forall|i: int| 0 <= i < parts.len() ==> normal_component((#[trigger] parts[i])@),
+            == Some(dependency_values(final(parts)@)),
+        !accepted ==> final(parts)@ == old(parts)@,
+        forall|i: int| 0 <= i < final(parts).len() ==> normal_component((#[trigger] final(parts)[i])@),
 {
     if word.len() == 0 {
         assert(word@ =~= Seq::<u8>::empty());
@@ -1961,7 +1961,7 @@ pub open spec fn target_ending(spaced: bool) -> Seq<u8> {
 }
 
 fn append_target_ending(header: &mut Vec<u8>, spaced: bool)
-    ensures header@ == old(header)@ + target_ending(spaced),
+    ensures final(header)@ == old(header)@ + target_ending(spaced),
 {
     if spaced { append_bytes(header, &[10u8, 10u8]); }
     else { append_bytes(header, &[10u8]); }
