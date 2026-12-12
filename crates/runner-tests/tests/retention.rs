@@ -1962,6 +1962,82 @@ fn explicit_sweep_preserves_live_rooted_damaged_and_changed_originals() {
 }
 
 #[test]
+fn sweep_identifies_replaced_directories_and_inconsistent_declarations() {
+    if !isolated_capability_test(
+        "sweep_identifies_replaced_directories_and_inconsistent_declarations",
+    ) {
+        return;
+    }
+    for (consumer, field) in [
+        (false, "directory_identity"),
+        (true, "directory_identity"),
+        (false, "output.path"),
+        (true, "schema"),
+    ] {
+        let h = host(256, 16);
+        let owner = inventory(h.path());
+        let publish = |name: &str| {
+            let path = format!(".chrono-harness/state/fixtures/{name}");
+            fs::write(h.path().join(&path), b"original").unwrap();
+            let publication = inventory(h.path())
+                .begin("fixture", &path, json!(null))
+                .unwrap();
+            let id = publication.id().to_owned();
+            publication.complete(json!(null)).unwrap();
+            (id, h.path().join(path))
+        };
+        let (id, original) = publish("guarded");
+        let (_, expired) = publish("expired");
+        let path = if consumer {
+            owner.reference("reader", &[id]).unwrap();
+            retention_state::role_path(h.path(), "reader")
+        } else {
+            retention_state::object_path(h.path(), &id)
+        };
+        if field == "directory_identity" {
+            let directory = path.parent().unwrap();
+            let moved = h.path().join("saved-directory");
+            fs::rename(directory, &moved).unwrap();
+            fs::create_dir(directory).unwrap();
+            fs::copy(moved.join("record.json"), &path).unwrap();
+        } else {
+            let mut record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            if consumer {
+                record["schema"] = json!("unknown");
+            } else {
+                record["output"]["path"] = json!("unrelated");
+            }
+            fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        }
+        let evidence = fs::read(&path).unwrap();
+        let report = owner.maintain_explicit().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), evidence);
+        assert_eq!(fs::read(&original).unwrap(), b"original");
+        assert!(!expired.exists(), "{report}");
+        assert_eq!(
+            report["removed_logical_bytes"],
+            b"original".len(),
+            "{report}"
+        );
+        let kind = if consumer { "consumer" } else { "output" };
+        let expected = format!("retained {kind} declaration changed: {field}");
+        assert!(
+            report["samples"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| {
+                    item["kind"] == "accounting_errors"
+                        && item["observation"]["reason"]
+                            .as_str()
+                            .is_some_and(|reason| reason.contains(&expected))
+                }),
+            "{expected}: {report}"
+        );
+    }
+}
+
+#[test]
 fn explicit_sweep_reopens_each_partial_component_with_the_original_node_bound() {
     if !isolated_capability_test(
         "explicit_sweep_reopens_each_partial_component_with_the_original_node_bound",

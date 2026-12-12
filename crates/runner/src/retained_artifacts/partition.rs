@@ -2519,18 +2519,32 @@ impl Inventory {
         let record: Object = self
             .read_metadata(&directory.join("record.json"))?
             .ok_or_else(|| format!("retained output unavailable: {id}"))?;
-        if record.schema != "chrono-retained-output/v2"
-            || record.id != id
-            || record.directory_identity != identity(directory)?
-            || record
-                .output
-                .as_ref()
-                .is_some_and(|o| o.id != id || o.path != record.path)
-            || record.incoming.len() > self.policy.max_related_outputs
-            || record.roles.len() > self.policy.max_related_outputs
-            || record.summaries.len() > self.policy.max_summaries
-        {
-            return Err(format!("retained output declaration changed: {id}"));
+        let changed = |field: &str| format!("retained output declaration changed: {field} ({id})");
+        if record.schema != "chrono-retained-output/v2" {
+            return Err(changed("schema"));
+        }
+        if record.id != id {
+            return Err(changed("id"));
+        }
+        if record.directory_identity != identity(directory)? {
+            return Err(changed("directory_identity"));
+        }
+        if let Some(output) = &record.output {
+            if output.id != id {
+                return Err(changed("output.id"));
+            }
+            if output.path != record.path {
+                return Err(changed("output.path"));
+            }
+        }
+        if record.incoming.len() > self.policy.max_related_outputs {
+            return Err(changed("incoming exceeds max_related_outputs"));
+        }
+        if record.roles.len() > self.policy.max_related_outputs {
+            return Err(changed("roles exceeds max_related_outputs"));
+        }
+        if record.summaries.len() > self.policy.max_summaries {
+            return Err(changed("summaries exceeds max_summaries"));
         }
         crate::relative_path(&record.path)?;
         Ok(record)
@@ -2544,23 +2558,35 @@ impl Inventory {
         Ok(record)
     }
     fn validate_role(&self, role: &str, directory: &Path, r: &Role) -> Result<(), String> {
-        if self.role_directory(role)? != directory
-            || r.schema != "chrono-retained-role/v2"
-            || r.role != role
-            || r.ids.len() > self.policy.max_related_outputs
-            || r.summaries.len() > self.policy.max_summaries
-            || r.observation.as_ref().is_some_and(|o| {
-                !verified::observation_order(
-                    o.epoch.len(),
-                    o.issued,
-                    o.accepted,
-                    o.current.is_some(),
-                    o.current.as_ref().is_some_and(|id| r.ids.contains(id)),
-                )
-            })
-            || identity(directory).as_ref() != Ok(&r.directory_identity)
-        {
-            return Err("retained consumer declaration changed".into());
+        let changed = |field: &str| format!("retained consumer declaration changed: {field}");
+        if self.role_directory(role)? != directory {
+            return Err(changed("role_directory"));
+        }
+        if r.schema != "chrono-retained-role/v2" {
+            return Err(changed("schema"));
+        }
+        if r.role != role {
+            return Err(changed("role"));
+        }
+        if r.ids.len() > self.policy.max_related_outputs {
+            return Err(changed("ids exceeds max_related_outputs"));
+        }
+        if r.summaries.len() > self.policy.max_summaries {
+            return Err(changed("summaries exceeds max_summaries"));
+        }
+        if r.observation.as_ref().is_some_and(|o| {
+            !verified::observation_order(
+                o.epoch.len(),
+                o.issued,
+                o.accepted,
+                o.current.is_some(),
+                o.current.as_ref().is_some_and(|id| r.ids.contains(id)),
+            )
+        }) {
+            return Err(changed("observation"));
+        }
+        if identity(directory)? != r.directory_identity {
+            return Err(changed("directory_identity"));
         }
         Ok(())
     }
