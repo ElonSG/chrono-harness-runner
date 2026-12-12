@@ -6,11 +6,12 @@ pub fn install(source: impl AsRef<Path>, destination: impl AsRef<Path>) -> io::R
     #[cfg(target_os = "macos")]
     {
         use std::{ffi::CString, os::unix::ffi::OsStrExt};
-        // A clone has its own executable vnode without an open writable
-        // descriptor that a concurrent fork could inherit.
+        // Darwin copyfile(3) clones on the same volume and copies across
+        // volumes. Keep each executable private and never replace a fixture.
         let from = CString::new(source.as_os_str().as_bytes())?;
         let to = CString::new(destination.as_os_str().as_bytes())?;
-        if unsafe { libc::clonefile(from.as_ptr(), to.as_ptr(), 0) } != 0 {
+        let flags = libc::COPYFILE_CLONE | libc::COPYFILE_EXCL;
+        if unsafe { libc::copyfile(from.as_ptr(), to.as_ptr(), std::ptr::null_mut(), flags) } != 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(())

@@ -3184,9 +3184,28 @@ impl Inventory {
         elapsed: Duration,
     ) -> Result<Value, String> {
         self.validate_originals(originals)?;
+        self.fixed_round_at(observed, Some(originals), elapsed)
+    }
+    /// Exercise global discovery at a fixed point in the round's time budget.
+    #[cfg(feature = "retention-test")]
+    #[doc(hidden)]
+    pub fn maintain_with_elapsed_at(
+        &self,
+        observed: u64,
+        elapsed: Duration,
+    ) -> Result<Value, String> {
+        self.fixed_round_at(observed, None, elapsed)
+    }
+    #[cfg(feature = "retention-test")]
+    fn fixed_round_at(
+        &self,
+        observed: u64,
+        originals: Option<&[String]>,
+        elapsed: Duration,
+    ) -> Result<Value, String> {
         self.with_round_budget(|| {
             self.round_began.set(Some(RoundClock::Fixed(elapsed)));
-            self.partition_round(observed, Some(originals))
+            self.partition_round(observed, originals)
         })
     }
     fn maintain_round(&self, observed: u64, originals: Option<&[String]>) -> Result<Value, String> {

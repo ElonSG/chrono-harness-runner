@@ -1487,6 +1487,7 @@ fn maintain_fixture_rounds_to(root: &Path, expected: u64) -> Vec<Value> {
     maintain_fixture_rounds_until(
         root,
         &format!("{expected} remaining fixture outputs"),
+        maintenance,
         |round| fixture_remaining(root, round) == expected,
     )
 }
@@ -1494,6 +1495,7 @@ fn maintain_fixture_rounds_to(root: &Path, expected: u64) -> Vec<Value> {
 fn maintain_fixture_rounds_until(
     root: &Path,
     expected: &str,
+    run: impl Fn(&Path) -> Value,
     mut complete: impl FnMut(&Value) -> bool,
 ) -> Vec<Value> {
     let policy: Value = serde_json::from_slice(&fs::read(root.join(POLICY_PATH)).unwrap()).unwrap();
@@ -1501,7 +1503,7 @@ fn maintain_fixture_rounds_until(
     let mut maintenance_micros = Vec::new();
     while fixture_recovery_has_room(rounds.len()) {
         let began = std::time::Instant::now();
-        let round = maintenance(root);
+        let round = run(root);
         maintenance_micros.push(began.elapsed().as_micros());
         assert!(
             round["nodes"].as_u64().unwrap() <= policy["max_nodes_per_round"].as_u64().unwrap(),
@@ -3162,10 +3164,12 @@ fn busy_or_damaged_output_metadata_does_not_block_an_independent_publisher() {
             reserved - adopted,
             completed - reserved
         );
-        let rounds =
-            maintain_fixture_rounds_until(h.path(), "independent physical disposal", |_| {
-                !h.path().join(&second_path).exists()
-            });
+        let rounds = maintain_fixture_rounds_until(
+            h.path(),
+            "independent physical disposal",
+            maintenance,
+            |_| !h.path().join(&second_path).exists(),
+        );
         assert!(
             !h.path().join(&second_path).exists(),
             "independent disposal must progress: {rounds:?}"
@@ -5693,10 +5697,21 @@ fn published_output_scope_keeps_child_reports_without_accumulating_their_inputs(
     }
     parent.complete(json!({"exit": 0})).unwrap();
     drop(caller);
-    assert_eq!(
-        debug_events::capture(std::io::stderr(), || maintain_fixture_to(h.path(), 1)),
-        1
-    );
+    // Exercise the graph bound independently of storage latency. The same
+    // rounds still enforce node, byte and related-output limits.
+    let rounds = debug_events::capture(std::io::stderr(), || {
+        maintain_fixture_rounds_until(
+            h.path(),
+            "only the unfinished domain input",
+            |root| {
+                inventory(root)
+                    .maintain_with_elapsed_at(u64::MAX, std::time::Duration::ZERO)
+                    .unwrap()
+            },
+            |round| fixture_remaining(h.path(), round) == 1,
+        )
+    });
+    assert_eq!(fixture_remaining(h.path(), rounds.last().unwrap()), 1);
     assert!(h.path().join(&unknown).is_dir());
     inventory(h.path())
         .reference_paths("unfinished-domain-owner", &[])
@@ -11892,8 +11907,16 @@ fn rooted_session_binds_independent_processes_and_releases_the_exact_original() 
         assert!(root.join(&member).is_file());
         writer.shutdown(std::net::Shutdown::Write).unwrap();
         owner.join().unwrap();
-        inventory(root).maintain_at(u64::MAX).unwrap();
-        assert!(!root.join(path).exists());
+        let exhausted = inventory(root)
+            .maintain_with_elapsed_at(u64::MAX, std::time::Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(exhausted["nodes"], 0, "{exhausted}");
+        assert!(root.join(&member).is_file());
+        let round = inventory(root)
+            .maintain_with_elapsed_at(u64::MAX, std::time::Duration::ZERO)
+            .unwrap();
+        assert_eq!(round["accounting_errors"], json!([]), "{round}");
+        assert!(!root.join(path).exists(), "{round}");
     });
 }
 

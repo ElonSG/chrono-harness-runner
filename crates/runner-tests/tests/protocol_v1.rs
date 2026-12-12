@@ -232,6 +232,19 @@ fn installed_fixture_permissions_are_independent() {
     native_executable::install(&source, &changed).unwrap();
     native_executable::install(&source, &sibling).unwrap();
     fs::set_permissions(&changed, fs::Permissions::from_mode(0o600)).unwrap();
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(
+            native_executable::install(PROTOCOL_FIXTURE, &changed)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(
+            fs::metadata(&changed).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
     for path in [&source, &sibling] {
         assert_eq!(
             fs::metadata(path).unwrap().permissions().mode(),
