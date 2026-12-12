@@ -10696,6 +10696,7 @@ fn transient_removal_outside_producers_keeps_the_lease_and_leaves_no_checkout_fi
     }
     let h = host(256, 16);
     let root = h.path();
+    fs::create_dir(root.join("target")).unwrap();
     let guard = retained_artifacts::retention::external_removal_guard(root, "target")
         .unwrap()
         .unwrap();

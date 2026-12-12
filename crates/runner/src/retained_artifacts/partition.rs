@@ -331,6 +331,7 @@ enum PathAccess {
     Reserve,
     Maintain,
     Transfer,
+    RemoveDirectory,
 }
 #[cfg(not(verus_keep_ghost))]
 pub(super) struct Gate {
@@ -1832,7 +1833,7 @@ impl Inventory {
         if inputs.iter().any(|p| !members.contains(p.as_str())) {
             return Ok("unresolved-inputs");
         }
-        let owner = self.removal_gate_wait(&[slot.to_owned()], false)?;
+        let owner = self.removal_gate_wait(&[slot.to_owned()], false, PathAccess::Transfer)?;
         match fs::symlink_metadata(&path) {
             Ok(_) => {
                 let signature = identity(&path)?;
@@ -2225,10 +2226,28 @@ impl Inventory {
             "retired_capabilities":record.retired_leases,"metadata_expires":record.metadata_expires})
     }
     pub(super) fn removal_gate(&self, paths: &[String]) -> Result<Gate, String> {
-        self.removal_gate_wait(paths, true)
+        self.removal_gate_wait(paths, true, PathAccess::Transfer)
     }
-    fn removal_gate_wait(&self, paths: &[String], wait: bool) -> Result<Gate, String> {
-        let (leases, directories) = self.path_gates(paths, wait, PathAccess::Transfer)?;
+    pub(super) fn external_removal_gate(&self, paths: &[String]) -> Result<Gate, String> {
+        let mut access = PathAccess::RemoveDirectory;
+        for path in paths {
+            let physical = no_symlink_parents(&self.root, path)?;
+            match fs::symlink_metadata(physical) {
+                Ok(m) if m.is_dir() && !m.file_type().is_symlink() => (),
+                Ok(_) => access = PathAccess::Transfer,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => access = PathAccess::Transfer,
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        self.removal_gate_wait(paths, true, access)
+    }
+    fn removal_gate_wait(
+        &self,
+        paths: &[String],
+        wait: bool,
+        access: PathAccess,
+    ) -> Result<Gate, String> {
+        let (leases, directories) = self.path_gates(paths, wait, access)?;
         let targets = paths
             .iter()
             .map(|path| Ok((path.clone(), self.path_directory(path)?)))
@@ -2781,7 +2800,7 @@ impl Inventory {
             // Ordinary publication also consumes ancestor mappings to detect
             // overlapping reservations and therefore keeps reading them all.
             let transient_name = self.removal_marker(&directory)?;
-            let transient = access == PathAccess::Transfer
+            let transient = access == PathAccess::RemoveDirectory
                 && !self.policy.producers.values().flatten().any(|scope| {
                     let scope = scope.trim_end_matches('/');
                     Path::new(scope).starts_with(&path) || Path::new(&path).starts_with(scope)
@@ -2836,7 +2855,7 @@ impl Inventory {
             }
             // External removal belongs to another owner and may explicitly
             // hand its capability to a native child. Metadata calls are local.
-            let acquire = if access == PathAccess::Transfer {
+            let acquire = if matches!(access, PathAccess::Transfer | PathAccess::RemoveDirectory) {
                 DirectoryLease::acquire
             } else {
                 DirectoryLease::acquire_local
