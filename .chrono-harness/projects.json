@@ -32,7 +32,8 @@
             "crates/runner-tests/tests/verified_release.rs",
             "crates/runner/src/verified_git_binding.rs",
             "crates/runner-tests/tests/verified_git_binding.rs",
-            "crates/runner-tests/tests/verified_fixture.rs"
+            "crates/runner-tests/tests/verified_fixture.rs",
+            "crates/runner-tests/tests/verified_identifiers.rs"
           ],
           "output_contract": {
             "version": "0.2026.12.06.d8ac11a",
