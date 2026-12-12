@@ -1364,7 +1364,7 @@ impl Inventory {
             initial,
             lease,
         };
-        publication.materialize_excluded(&mut ledger, &gate, None, None)
+        publication.materialize_excluded(&mut ledger, &gate, None, None, None)
     }
 
     /// The enclosing caller observed this evaluator return. This is separate
@@ -3988,7 +3988,7 @@ impl Publication {
         self.materialize_for_consumer(None)
     }
     fn materialize_for_consumer(&self, consumer: Option<&str>) -> Result<(), String> {
-        self.materialize_with_reference(consumer, None)
+        self.materialize_with_reference(consumer, None, None)
     }
     /// The owning domain holds its own metadata exclusion and supplies one
     /// durable reference shared by its originals. Attach before exposing bytes;
@@ -3997,12 +3997,13 @@ impl Publication {
         if reference.is_empty() || reference.len() > 256 {
             return Err("invalid original owner reference".into());
         }
-        self.materialize_with_reference(None, Some(reference))
+        self.materialize_with_reference(None, Some(reference), None)
     }
     fn materialize_with_reference(
         &self,
         consumer: Option<&str>,
         reference: Option<&str>,
+        snapshot: Option<&Path>,
     ) -> Result<(), String> {
         self.lease.stable()?;
         let mut roles = consumer
@@ -4023,7 +4024,7 @@ impl Publication {
             true,
         )?;
         let mut l = self.inventory.load(&gate)?;
-        self.materialize_excluded(&mut l, &gate, consumer, reference)
+        self.materialize_excluded(&mut l, &gate, consumer, reference, snapshot)
     }
     fn materialize_excluded(
         &self,
@@ -4031,6 +4032,7 @@ impl Publication {
         gate: &Gate,
         consumer: Option<&str>,
         reference: Option<&str>,
+        snapshot: Option<&Path>,
     ) -> Result<(), String> {
         self.lease.stable()?;
         if let Some(reference) = reference {
@@ -4084,6 +4086,9 @@ impl Publication {
                         }
                         if o.tree {
                             fs::create_dir(&staged).map_err(|e| e.to_string())?;
+                        } else if let Some(copy) = snapshot {
+                            // Bind the clone's own inode before making it visible.
+                            crate::artifact_disposal::publish_entry(copy, &staged)?;
                         } else {
                             fs::OpenOptions::new()
                                 .write(true)
@@ -4861,6 +4866,7 @@ pub(super) fn publish_streamed_original(
         },
         None,
         false,
+        None,
     )
 }
 
@@ -4884,6 +4890,7 @@ pub fn publish_owned_original(
         |file| file.write_all(bytes).map_err(|e| e.to_string()),
         None,
         false,
+        None,
     )
 }
 
@@ -4911,7 +4918,153 @@ pub fn publish_owned_observed(
         },
         None,
         false,
+        None,
     )
+}
+
+#[cfg(not(verus_keep_ghost))]
+fn clone_unavailable(error: &std::io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(libc::EXDEV | libc::ENOTSUP | libc::ENOSYS | libc::ENOTTY)
+    ) || error.raw_os_error() == Some(libc::EOPNOTSUPP)
+        || (cfg!(target_os = "linux") && error.raw_os_error() == Some(libc::EINVAL))
+}
+
+#[cfg(all(not(verus_keep_ghost), target_os = "macos"))]
+fn clone_into(source: &fs::File, directory: &Path) -> std::io::Result<fs::File> {
+    use std::os::{fd::AsRawFd, unix::fs::PermissionsExt};
+    const CLONE_NOOWNERCOPY: u32 = 0x0002; // Darwin sys/clonefile.h
+    let parent = fs::File::open(directory)?;
+    // SAFETY: both descriptors are held open and the new name is a constant
+    // relative to the private stage. Do not inherit ownership or the source ACL.
+    let rc = unsafe {
+        libc::fclonefileat(
+            source.as_raw_fd(),
+            parent.as_raw_fd(),
+            c"bytes".as_ptr(),
+            CLONE_NOOWNERCOPY,
+        )
+    };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let file = fs::File::open(directory.join("bytes"))?;
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    // clonefile also copies extended attributes. Snapshots contain only data.
+    let fd = file.as_raw_fd();
+    // SAFETY: a zero-sized request returns the required size.
+    let size = unsafe { libc::flistxattr(fd, std::ptr::null_mut(), 0, 0) };
+    if size < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if size > 0 {
+        let mut attrs = vec![0u8; size as usize];
+        // SAFETY: the buffer is writable up to the length passed.
+        let count = unsafe { libc::flistxattr(fd, attrs.as_mut_ptr().cast(), attrs.len(), 0) };
+        if count < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        for key in attrs[..count as usize].split_inclusive(|b| *b == 0) {
+            let name = std::ffi::CStr::from_bytes_with_nul(key).map_err(std::io::Error::other)?;
+            // SAFETY: name is NUL-terminated, and fd belongs to the clone only.
+            if unsafe { libc::fremovexattr(fd, name.as_ptr(), 0) } != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+    }
+    Ok(file)
+}
+
+#[cfg(all(not(verus_keep_ghost), target_os = "linux"))]
+fn clone_into(source: &fs::File, directory: &Path) -> std::io::Result<fs::File> {
+    use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
+    let file = fs::OpenOptions::new()
+        .create_new(true)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .open(directory.join("bytes"))?;
+    // SAFETY: FICLONE takes two open file descriptors, no pointer arguments.
+    if unsafe { libc::ioctl(file.as_raw_fd(), libc::FICLONE, source.as_raw_fd()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(file)
+}
+
+#[cfg(not(verus_keep_ghost))]
+fn stage_snapshot(
+    source: &fs::File,
+    parent: &Path,
+    length: u64,
+    digest: &str,
+) -> Result<Option<tempfile::TempDir>, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::Builder::new()
+        .prefix("retained-input-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(parent)
+        .map_err(|e| e.to_string())?;
+    let copy = match clone_into(source, dir.path()) {
+        Ok(f) => f,
+        Err(e) if clone_unavailable(&e) => return Ok(None),
+        Err(e) => return Err(format!("clone retained input: {e}")),
+    };
+    if copy.metadata().map_err(|e| e.to_string())?.len() != length
+        || crate::copy_hashed(copy, std::io::sink())? != (digest.to_owned(), length)
+    {
+        return Err("original input changed during bounded publication".into());
+    }
+    Ok(Some(dir))
+}
+
+// Reserve on the actual destination. An allocation owned by this file is
+// visible to other writers on the volume without a process-local counter.
+#[cfg(not(verus_keep_ghost))]
+fn reserve_payload(file: &fs::File, length: u64) -> Result<(), String> {
+    use std::os::fd::AsRawFd;
+    if length == 0 {
+        return Ok(());
+    }
+    let size =
+        i64::try_from(length).map_err(|_| "original length exceeds filesystem offset range")?;
+    #[cfg(feature = "retention-test")]
+    if let Some(error) = RESERVATION_ERROR.take() {
+        return Err(format!(
+            "reserve {length} bytes for retained original: {error}"
+        ));
+    }
+    #[cfg(target_os = "macos")]
+    let result = {
+        let mut request = libc::fstore_t {
+            fst_flags: libc::F_ALLOCATEALL,
+            fst_posmode: libc::F_PEOFPOSMODE,
+            fst_offset: 0,
+            fst_length: size,
+            fst_bytesalloc: 0,
+        };
+        // SAFETY: the descriptor and the writable fstore live through fcntl.
+        unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &mut request) }
+    };
+    #[cfg(target_os = "linux")]
+    // SAFETY: this descriptor is open and the checked range starts at zero.
+    let result = unsafe { libc::fallocate(file.as_raw_fd(), libc::FALLOC_FL_KEEP_SIZE, 0, size) };
+    if result != 0 {
+        let e = std::io::Error::last_os_error();
+        return Err(format!("reserve {length} bytes for retained original: {e}"));
+    }
+    Ok(())
+}
+
+#[cfg(all(feature = "retention-test", not(verus_keep_ghost)))]
+thread_local! {
+    static RESERVATION_ERROR: Cell<Option<std::io::Error>> = const { Cell::new(None) };
+}
+
+#[doc(hidden)]
+#[cfg(all(feature = "retention-test", not(verus_keep_ghost)))]
+pub fn fail_next_reservation(error: std::io::Error) {
+    RESERVATION_ERROR.set(Some(error));
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -4925,6 +5078,7 @@ fn publish_owned_with(
     write_content: impl FnOnce(&mut fs::File) -> Result<(), String>,
     consumer: Option<(&str, bool)>,
     create_parent: bool,
+    input: Option<&Path>,
 ) -> Result<bool, String> {
     let began = Instant::now();
     let Some(inventory) = Inventory::adopted(root)? else {
@@ -4985,6 +5139,16 @@ fn publish_owned_with(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
         Err(e) => return Err(e.to_string()),
     }
+    let snapshot = if let Some(input) = input {
+        let source = fs::File::open(input).map_err(|e| e.to_string())?;
+        let metadata = source.metadata().map_err(|e| e.to_string())?;
+        if !metadata.is_file() || metadata.len() != length {
+            return Err("original input must be regular and match declared length".into());
+        }
+        stage_snapshot(&source, parent, length, digest)?
+    } else {
+        None
+    };
     let publication = inventory.plan(
         producer,
         path,
@@ -5000,7 +5164,12 @@ fn publish_owned_with(
     );
     let role =
         consumer.map(|(prefix, release)| (format!("{prefix}:{}", publication.id()), release));
-    publication.materialize_for_consumer(role.as_ref().map(|(role, _)| role.as_str()))?;
+    let prepared = snapshot.as_ref().map(|dir| dir.path().join("bytes"));
+    publication.materialize_with_reference(
+        role.as_ref().map(|(role, _)| role.as_str()),
+        None,
+        prepared.as_deref(),
+    )?;
     tracing::debug!(
         event_id = "retention.original.materialized",
         producer,
@@ -5013,7 +5182,10 @@ fn publish_owned_with(
         .write(true)
         .open(&target)
         .map_err(|e| e.to_string())?;
-    write_content(&mut file)?;
+    if snapshot.is_none() {
+        reserve_payload(&file, length)?;
+        write_content(&mut file)?;
+    }
     file.sync_all().map_err(|e| e.to_string())?;
     tracing::debug!(
         event_id = "retention.original.content_synced",
@@ -5065,6 +5237,7 @@ pub fn publish_final_original(
             false,
         )),
         true,
+        None,
     )
 }
 /// Inputs of an unfinished report stay rooted until the actual fixed-slot
@@ -5087,6 +5260,7 @@ pub fn publish_pending_original(
         |file| file.write_all(bytes).map_err(|e| e.to_string()),
         Some(("publication-recheck", false)),
         true,
+        None,
     )
 }
 
@@ -5162,6 +5336,7 @@ fn publish_original_file(
         },
         consumer,
         true,
+        Some(input),
     )
 }
 

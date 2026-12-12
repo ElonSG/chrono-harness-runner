@@ -5023,6 +5023,77 @@ fn report_host() -> tempfile::TempDir {
     h
 }
 #[test]
+fn reservation_failure_stops_before_payload_and_preserves_other_writers() {
+    if !isolated_capability_test(
+        "reservation_failure_stops_before_payload_and_preserves_other_writers",
+    ) {
+        return;
+    }
+    use retained_artifacts::retention::{
+        fail_next_reservation, publish_owned_observed, publish_owned_original,
+    };
+    let h = report_host();
+    let path = ".chrono-harness/state/preparation/capacity";
+    let other = ".chrono-harness/state/preparation/independent";
+    fail_next_reservation(std::io::Error::from_raw_os_error(libc::ENOSPC));
+    let err = publish_owned_observed(
+        h.path(),
+        "check-original",
+        path,
+        b"unwritten",
+        json!({}),
+        || panic!("attempted to write without a reservation"),
+    )
+    .unwrap_err();
+    assert!(err.contains("reserve 9 bytes"), "{err}");
+    assert!(err.contains("os error 28"), "{err}");
+    assert_eq!(fs::metadata(h.path().join(path)).unwrap().len(), 0);
+    assert!(publish_owned_original(h.path(), "check-original", other, b"ok", json!({}),).unwrap());
+    assert_eq!(fs::read(h.path().join(other)).unwrap(), b"ok");
+}
+
+#[test]
+fn retained_file_admits_exact_length_and_reuses_an_independent_snapshot() {
+    if !isolated_capability_test(
+        "retained_file_admits_exact_length_and_reuses_an_independent_snapshot",
+    ) {
+        return;
+    }
+    use retained_artifacts::retention::publish_owned_file;
+    use std::os::unix::fs::MetadataExt;
+    let h = report_host();
+    let source = h.path().join("input");
+    let original = vec![7u8; 1024 * 1024];
+    fs::write(&source, &original).unwrap();
+    let (digest, length) = chrono_harness::file_identity(&source).unwrap();
+    let path = ".chrono-harness/state/preparation/snapshot";
+    let destination = h.path().join(path);
+    let publish = |size| {
+        publish_owned_file(
+            h.path(),
+            "check-original",
+            path,
+            &source,
+            &digest,
+            size,
+            json!({"exit":0}),
+        )
+    };
+    assert!(publish(length - 1).is_err());
+    assert!(
+        !destination.exists(),
+        "length mismatch materialized an original"
+    );
+    assert!(publish(length).unwrap());
+    let inode = fs::metadata(&destination).unwrap().ino();
+    assert_ne!(inode, fs::metadata(&source).unwrap().ino());
+    fs::write(&source, b"changed").unwrap();
+    assert_eq!(fs::read(&destination).unwrap(), original);
+    assert!(publish(length).unwrap());
+    assert_eq!(fs::metadata(&destination).unwrap().ino(), inode);
+}
+
+#[test]
 fn actual_original_publisher_and_reader_reclaim_rotated_reports_but_preserve_shared_inputs() {
     if !isolated_capability_test(
         "actual_original_publisher_and_reader_reclaim_rotated_reports_but_preserve_shared_inputs",
