@@ -1000,6 +1000,7 @@ impl Inventory {
             || !path_digest.bytes().all(|b| b.is_ascii_hexdigit())
             || !marker_id
                 .strip_suffix(":file")
+                .or_else(|| marker_id.strip_suffix(":directory"))
                 .and_then(|id| id.split_once(':'))
                 .is_some_and(|(dev, ino)| dev.parse::<u64>().is_ok() && ino.parse::<u64>().is_ok())
             || identity(pending)? != dir_id
@@ -1007,13 +1008,17 @@ impl Inventory {
             return Err("retiring path identity changed".into());
         }
         let parent = pending.parent().ok_or("retiring metadata parent")?;
-        let marker_name = if parent == self.directory.join("roles") {
-            "record.json"
-        } else if parent == self.directory.join("paths") {
-            "address.json"
-        } else {
-            return Err("unknown metadata retirement namespace".into());
-        };
+        let transient_name = format!("removal-{path_digest}");
+        let marker_name =
+            if marker_id.ends_with(":directory") && parent == self.directory.join("paths") {
+                transient_name.as_str()
+            } else if parent == self.directory.join("roles") {
+                "record.json"
+            } else if parent == self.directory.join("paths") {
+                "address.json"
+            } else {
+                return Err("unknown metadata retirement namespace".into());
+            };
         let marker = pending.join(marker_name);
         let mut has_marker = false;
         for entry in fs::read_dir(pending).map_err(|e| e.to_string())? {
@@ -1024,7 +1029,9 @@ impl Inventory {
             has_marker = true;
         }
         if has_marker {
-            let matches = if marker_name == "record.json" {
+            let matches = if marker_name == transient_name {
+                self.empty_removal_marker(pending, marker_name)?
+            } else if marker_name == "record.json" {
                 self.read_metadata::<Role>(&marker)?.is_some_and(|role| {
                     role.schema == "chrono-retained-role/v2"
                         && role.directory_identity == dir_id
@@ -1064,6 +1071,68 @@ impl Inventory {
                 < self.policy.max_millis_per_round as u128
     }
 
+    // Only the external removal owner creates this empty directory. It carries
+    // no output or reader identity. Hash the canonical partition path so a
+    // copied marker cannot authorize reclaiming a different address.
+    fn removal_marker(&self, directory: &Path) -> Result<String, String> {
+        let name = directory
+            .strip_prefix(&self.directory)
+            .map_err(|e| e.to_string())?
+            .to_str()
+            .ok_or("path address UTF8")?;
+        Ok(format!("removal-{}", sha256(name.as_bytes())))
+    }
+
+    fn empty_removal_marker(&self, directory: &Path, name: &str) -> Result<bool, String> {
+        let marker = no_symlink_parents(directory, name)?;
+        match fs::symlink_metadata(&marker) {
+            Ok(m) if m.is_dir() && !m.file_type().is_symlink() => {
+                if fs::read_dir(marker)
+                    .map_err(|e| e.to_string())?
+                    .next()
+                    .is_some()
+                {
+                    return Err("removal scope marker contains unknown data".into());
+                }
+                Ok(true)
+            }
+            Ok(_) => Err("removal scope marker has an unknown type".into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn stage_removal_scope(&self, directory: &Path, nodes: &mut usize) -> Result<bool, String> {
+        let name = self.removal_marker(directory)?;
+        let Some(gate) = DirectoryLease::acquire_local(directory, true, None)? else {
+            return Ok(false);
+        };
+        if directory
+            .join("address.json")
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
+            return Ok(false);
+        }
+        if !self.empty_removal_marker(directory, &name)? {
+            return Err("path address declaration missing".into());
+        }
+        for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
+            if entry.map_err(|e| e.to_string())?.file_name() != name.as_str() {
+                return Ok(false);
+            }
+        }
+        Ok(self
+            .detach_path_metadata(
+                directory,
+                &name,
+                name.strip_prefix("removal-").unwrap(),
+                &gate,
+                nodes,
+            )?
+            .is_some())
+    }
+
     fn stage_empty_path(
         &self,
         directory: &Path,
@@ -1075,6 +1144,31 @@ impl Inventory {
         }
         let dir_id = identity(directory)?;
         let marker = directory.join("address.json");
+        if !marker.try_exists().map_err(|e| e.to_string())? {
+            return self.stage_removal_scope(directory, nodes);
+        }
+        let transient = self.removal_marker(directory)?;
+        if self.empty_removal_marker(directory, &transient)? {
+            // A promotion interrupted after publishing its durable address can
+            // leave the former empty marker. The live publisher's lease wins.
+            let Some(gate) = DirectoryLease::acquire_local(directory, true, None)? else {
+                return Ok(false);
+            };
+            let current: Address = self
+                .read_metadata(&marker)?
+                .ok_or("promoted address missing")?;
+            if self.path_directory(&current.path)? != directory
+                || !self.empty_removal_marker(directory, &transient)?
+            {
+                return Err("promoted removal scope identity changed".into());
+            }
+            let id = identity(&directory.join(&transient))?;
+            crate::artifact_disposal::dispose_entry(directory, &transient, &id, || {
+                self.stable(&gate)
+            })?;
+            *nodes += 1;
+            return Ok(false);
+        }
         let marker_id = identity(&marker)?;
         let initial_address: Address = self
             .read_metadata(&marker)?
@@ -1131,16 +1225,28 @@ impl Inventory {
         if self.path_metadata_occupied(directory, path)? || !self.metadata_step_available(*nodes) {
             return Ok(None);
         }
+        self.detach_path_metadata(
+            directory,
+            "address.json",
+            &sha256(path.as_bytes()),
+            gate,
+            nodes,
+        )
+    }
+
+    fn detach_path_metadata(
+        &self,
+        directory: &Path,
+        marker_name: &str,
+        digest: &str,
+        gate: &DirectoryLease,
+        nodes: &mut usize,
+    ) -> Result<Option<PathBuf>, String> {
         let dir_id = identity(directory)?;
-        let marker = directory.join("address.json");
+        let marker = directory.join(marker_name);
         let marker_id = identity(&marker)?;
         let pending_root = no_symlink_parents(&self.directory, "paths")?;
-        let pending = pending_root.join(format!(
-            "retiring-{}_{}_{}",
-            sha256(path.as_bytes()),
-            dir_id,
-            marker_id
-        ));
+        let pending = pending_root.join(format!("retiring-{digest}_{dir_id}_{marker_id}"));
         let relative = directory
             .strip_prefix(&self.directory)
             .map_err(|e| e.to_string())?
@@ -1225,6 +1331,15 @@ impl Inventory {
                     let name = entry.file_name();
                     if child.parent() == Some(root.as_path())
                         && name.to_str().is_some_and(|s| s.starts_with("retiring-"))
+                    {
+                        continue;
+                    }
+                    if child.parent() != Some(root.as_path())
+                        && name.to_str()
+                            == Some(
+                                &self
+                                    .removal_marker(child.parent().ok_or("path address parent")?)?,
+                            )
                     {
                         continue;
                     }
@@ -2665,6 +2780,14 @@ impl Inventory {
             // needs each target's mapping, plus physical ancestor exclusion.
             // Ordinary publication also consumes ancestor mappings to detect
             // overlapping reservations and therefore keeps reading them all.
+            let transient_name = self.removal_marker(&directory)?;
+            let transient = access == PathAccess::Transfer
+                && !self.policy.producers.values().flatten().any(|scope| {
+                    let scope = scope.trim_end_matches('/');
+                    Path::new(scope).starts_with(&path) || Path::new(&path).starts_with(scope)
+                });
+            // Even a scope outside today's output policy must exclude historical
+            // originals and new overlapping reservations under the same kernel lease.
             let read_address = access != PathAccess::Maintain || exclusive;
             // Birth needs only an absence observation here. Decode and validate
             // an existing declaration once, under the acquired path lease.
@@ -2683,14 +2806,31 @@ impl Inventory {
                 )?
                 .ok_or("retention path birth is busy")?;
                 if self.read_metadata::<Address>(&marker)?.is_none() {
-                    self.write_metadata(
-                        &marker,
-                        &Address {
-                            path: path.clone(),
-                            output: None,
-                            metadata_expires: Some(self.metadata_creation_expiry()?),
-                        },
-                    )?;
+                    let has_transient = self.empty_removal_marker(&directory, &transient_name)?;
+                    if transient {
+                        if !has_transient {
+                            fs::create_dir(directory.join(&transient_name))
+                                .map_err(|e| e.to_string())?;
+                        }
+                    } else {
+                        self.write_metadata(
+                            &marker,
+                            &Address {
+                                path: path.clone(),
+                                output: None,
+                                metadata_expires: Some(self.metadata_creation_expiry()?),
+                            },
+                        )?;
+                        if has_transient {
+                            let id = identity(&directory.join(&transient_name))?;
+                            crate::artifact_disposal::dispose_entry(
+                                &directory,
+                                &transient_name,
+                                &id,
+                                || self.stable(&initial),
+                            )?;
+                        }
+                    }
                 }
                 initial.stable()?;
             }
@@ -2708,11 +2848,14 @@ impl Inventory {
             )?
             .ok_or_else(|| format!("retention path is busy: {path}"))?;
             if read_address {
-                let address = self
-                    .read_metadata::<Address>(&marker)?
-                    .ok_or("retention path declaration disappeared")?;
-                if address.path != path {
-                    return Err("retention path address changed".into());
+                match self.read_metadata::<Address>(&marker)? {
+                    Some(address) if address.path == path => (),
+                    None if (transient || access == PathAccess::Lookup)
+                        && self.empty_removal_marker(&directory, &transient_name)? =>
+                    {
+                        ()
+                    }
+                    _ => return Err("retention path declaration disappeared or changed".into()),
                 }
             }
             directories.insert(path, directory);
