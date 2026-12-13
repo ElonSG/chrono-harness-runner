@@ -16,27 +16,27 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: chrono-harness/chrono-harness-runner@ca7b2881070b58c340aca6c7fd6575d0ddbcaf5d
+      - uses: chrono-harness/chrono-harness-runner@a37eb014e36d4dcedc23c99893b4d1cd6395038e
         id: released-runner
-      - uses: chrono-harness/chrono-harness-host-bootstrap@10517aa60c48de0cc1d8ba91dfc68d34854e011f
+      - uses: chrono-harness/chrono-harness-host-bootstrap@e0a17c622d1fdd497cc244a1541f06daed29cff0
         with:
           add-to-path: true
       - uses: chrono-harness/chrono-harness-diagnostics@8ae158300cf76402585229d8d07f8c1b46bed1f0
         with:
           add-to-path: true
-      - uses: chrono-harness/chrono-harness-judge-ci@2fe8f0a2eb958b63d8f6340c13a8f88a4d822208
+      - uses: chrono-harness/chrono-harness-judge-ci@2e40592399b281d1a4a83ee34522e67c31b489d2
         with:
           add-to-path: true
-      - uses: chrono-harness/chrono-harness-judge-filemap@8f2874a31fe9bbd465255bba501ca62106c8af2b
+      - uses: chrono-harness/chrono-harness-judge-filemap@bc8af3c70f6bec0772062f8518c92bb56491d954
         with:
           add-to-path: true
-      - uses: chrono-harness/chrono-harness-judge-projects@8c9339d0c984f80745b926c1cb3af8c671ee5d9a
+      - uses: chrono-harness/chrono-harness-judge-projects@39c0330f50b7a49b04ec38f68251c4077f954e37
         with:
           add-to-path: true
-      - uses: chrono-harness/chrono-harness-judge-registration@1837ee14998497b7941d3265ae1c2c918674b303
+      - uses: chrono-harness/chrono-harness-judge-registration@44eb926fb19b46d3b517e1aa01bf8b169e5aff53
         with:
           add-to-path: true
-      - uses: chrono-harness/chrono-harness-judge-routes@b07ffd479f071483f5dbd0a4ee9b4b673bf85d77
+      - uses: chrono-harness/chrono-harness-judge-routes@fa524e6b77d8517c9a43ffb53ff17030c61b7790
         with:
           add-to-path: true
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
