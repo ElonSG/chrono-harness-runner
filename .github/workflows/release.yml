@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - name: Install the fixed release verifier
         if: github.event_name == 'push'
-        uses: chrono-harness/chrono-harness-host-release@c603b7e13b1e68783812dbf737283adb542428b3
+        uses: chrono-harness/chrono-harness-host-release@dd39685f3f952db28c4d06d9a51bb68e2bae0403
         with:
           add-to-path: 'true'
       - name: Verify release branch
@@ -91,7 +91,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'))
     permissions:
       contents: write
-    uses: chrono-harness/chrono-harness-copier/.github/workflows/publish-component-action.yml@c411a3e87ce0faed2ff33e193a663df0feeb3da1
+    uses: chrono-harness/chrono-harness-copier/.github/workflows/publish-component-action.yml@f2b14ec755c26fb383b9e9893abb6763709ba765
     with:
       binary: chrono-harness
       tag: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
