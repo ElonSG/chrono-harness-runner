@@ -173,6 +173,14 @@ CI 判官通过同一 `git-facts-v1` 进程读取两个固定提交的原件。�
 
 工作树参与本地完整检查时，`check-invocation-v1` 接受 `{"mode":"local-preparation","request":...}`，按 runner 的当前合同核对输入、选定 profile 和原件绑定并返回 `null`。`{"mode":"participation","config":...}` 返回配置中登记的工作树参与动作或 `null`。两者均为可选的 runner 检查集成。
 
+### 按操作登记工具版本
+
+v4 的 `tools` 行保留 `version_argv`。没有版本依赖时省略 `expected_version` 或填 `null`。Runner 用绑定的程序探测实际版本，记录输出、程序摘要和环境身份。两个版本都能工作时，各次执行的原件仍分别保存。显式填写的精确版本继续校验，v3 的 Git 登记仍须填写。
+
+需要某个版本引入的功能时，在工具行填写非空的 `version_requirements` 数组，省略精确版本。每项用 `consumer` 标明 `facts_git`、输入生产者或工作树参与动作的 `operation`，用 `feature` 命名功能。每个调用方的同一功能只登记一次。`minimum` 为三段不带前导零的十进制无符号整数，各段最大为 u64 上限。只有相关操作才比较版本。版本输出可为单个版本、工具名加版本或 Git 的 `git version` 加版本，支持 `v` 前缀和 `(Apple Git-154)` 这类括号注解。预发布或含糊的输出无法证明满足最低版本。
+
+判官将一个 JSON 对象写入 `chrono-harness tool-version-v1` 的标准输入并关闭输入。例如 `{"requirements":[{"consumer":"prepare.local","feature":"read-manifest","minimum":"0.2.0"}],"consumers":["prepare.local"],"stdout":"producer 0.2.1\n"}`。成功输出 `{"ok":true}` 并退出 0。登记错误、版本不足或无法确认时在标准错误给出原因并退出 2。空 `consumers` 只核对登记语法。调用方负责核对引用、实际探测成功及进程身份。
+
 CI 的编译器输出由固定候选的 `git-facts-v1` 会话核验。候选 `tree-entries` 传入 `retain_output_modes=true` 为本次核验保留原文件模式，`prepare-output-binding` 登记本次计划的方法和 FILEMAP，`bind-operation-output` 逐操作核对原参数、进程终态和适用的编译报告、库及候选源码。被阻断的操作和通过的普通操作都返回 JSON null，原错误通过同一会话返回。
 
 `compiler-output-v1` 的 `dependency-header` 从原生 dep-info 的首条规则读取含字面空格的目标主名，解码来源序列及其中的转义空格。返回 `[目标字节, 来源字节数组]`，不合格时为 `null`。与 Cargo 当前选择的库关联时，由读取文件的宿主核实所声明目标与当前选中 dep-info 的身份。

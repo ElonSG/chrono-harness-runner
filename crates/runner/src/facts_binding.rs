@@ -508,6 +508,7 @@ pub fn declaration(config: &Value) -> Result<BindingDeclaration<'_>, String> {
             )
         }),
     )?;
+    crate::tool_version::validate(tool)?;
     let args: Vec<String> =
         serde_json::from_value(tool["version_argv"].clone()).map_err(|e| e.to_string())?;
     verified_git_binding::admit_binding_version_argv(args.len())?;
@@ -750,6 +751,8 @@ impl Reader {
             if !verified_git_binding::matches_expected(version, tool["expected_version"].as_str()) {
                 return Err(reader.error("Git facts version mismatch"));
             }
+            crate::tool_version::check(tool, "facts_git", version)
+                .map_err(|error| reader.error(&error))?;
             Ok(reader)
         })();
         result.map_err(|e: String| {

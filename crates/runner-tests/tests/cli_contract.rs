@@ -1548,6 +1548,60 @@ fn retained_cli_config() -> Value {
 }
 
 #[test]
+fn tool_version_query_applies_only_selected_minima_and_rejects_malformed_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let query = |minimum: &str, consumer: &str, observed: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_chrono-harness-test-cli"))
+            .arg("tool-version-v1")
+            .current_dir(dir.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        serde_json::to_writer(
+            child.stdin.take().unwrap(),
+            &json!({
+                "requirements":[{"consumer":"compile","feature":"new flag","minimum":minimum}],
+                "consumers":[consumer],"stdout":observed
+            }),
+        )
+        .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    for (consumer, observed) in [
+        ("compile", "tool 2.10.0\n"),
+        ("compile", "2.9.0"),
+        ("compile", "git version 2.39.5 (Apple Git-154)"),
+        ("lint", "unparsed"),
+    ] {
+        let output = query("2.9.0", consumer, observed);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            json!({"ok":true})
+        );
+    }
+    for observed in [
+        "2.8.9",
+        "v2.9.0-rc.1",
+        "2.10.0 2.9.0",
+        "2.10.0.1",
+        "unknown",
+    ] {
+        let output = query("2.9.0", "compile", observed);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        for field in ["compile", "new flag", "2.9.0", observed] {
+            assert!(error.contains(field), "{error}");
+        }
+    }
+    for minimum in ["2", "2.9", "2.9.0-rc.1", "2.+9.0", "02.9.0", "   "] {
+        assert_eq!(query(minimum, "lint", "").status.code(), Some(2));
+    }
+}
+
+#[test]
 fn prepared_request_preserves_first_policy_failure_and_both_profiles() {
     use chrono_harness::prepared::{InputRequest, ProfileBinding, REQUEST, Selection};
     let host = tempfile::tempdir().unwrap();
@@ -1782,6 +1836,68 @@ fn short_scopes_read_units_from_the_selected_platform_policy() {
 }
 
 #[test]
+fn prepare_enforces_only_the_selected_features_and_distinguishes_command_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".chrono-harness/ci")).unwrap();
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/retention.json"),
+        dir.path().join(".chrono-harness/retention.json"),
+    )
+    .unwrap();
+    let mut config = retained_cli_config();
+    fs::write(dir.path().join(".chrono-harness/ci/check.json"), b"{}").unwrap();
+    let run = |config: &Value| {
+        fs::write(
+            dir.path().join(".chrono-harness/config.json"),
+            serde_json::to_vec(config).unwrap(),
+        )
+        .unwrap();
+        let output = run_retained_cli_child(dir.path(), "local");
+        assert_eq!(output["exit_code"], 2, "{output}");
+        output["stderr"].as_str().unwrap().to_owned()
+    };
+    config["canonical_check"]["inputs"]["local"]["argv"] = json!(["fail"]);
+    config["tools"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("expected_version");
+    config["tools"][1]["version_requirements"] = json!([
+        {"consumer":"prepare.local","feature":"inputs","minimum":"0.1.1"},
+        {"consumer":"prepare.ci","feature":"different","minimum":"5.0.0"}
+    ]);
+    let error = run(&config);
+    for field in [
+        "prepare.local",
+        "inputs",
+        "0.1.1",
+        "0.1.0",
+        "Original version probe",
+    ] {
+        assert!(error.contains(field), "{error}");
+    }
+    config["tools"][1]["version_requirements"][0]["minimum"] = json!("0.1.0");
+    let error = run(&config);
+    for field in [
+        "exit 17",
+        "producer original failure",
+        "Original acquisition",
+    ] {
+        assert!(error.contains(field), "{error}");
+    }
+    config["tools"][1]["version_argv"] = json!(["fail"]);
+    let error = run(&config);
+    for field in [
+        "version probe failed",
+        "exit 17",
+        "producer original failure",
+    ] {
+        assert!(error.contains(field), "{error}");
+    }
+    config["tools"][1]["expected_version"] = json!(false);
+    assert!(run(&config).contains("expected_version"));
+}
+
+#[test]
 fn retained_reference_cli_registers_process_evidence_before_judge_spawn() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join(".chrono-harness/ci")).unwrap();
@@ -1793,6 +1909,14 @@ fn retained_reference_cli_registers_process_evidence_before_judge_spawn() {
     .unwrap();
     fs::write(dir.path().join("cli-case.json"), b"{}").unwrap();
     let mut config = retained_cli_config();
+    config["tools"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("expected_version");
+    config["tools"][1]["version_requirements"] = json!([
+        {"consumer":"prepare.local","feature":"inputs","minimum":"0.0.9"},
+        {"consumer":"prepare.ci","feature":"different","minimum":"5.0.0"}
+    ]);
     let selector = chrono_harness::prepared::SOURCE;
     config["environment"]["inherit"]
         .as_array_mut()
@@ -1863,6 +1987,11 @@ fn retained_reference_cli_registers_process_evidence_before_judge_spawn() {
         };
         if receipt["environment_representation"] == "sha256" {
             acquisitions += 1;
+            assert_eq!(
+                receipt["tool"]["version"]["stdout"],
+                "prepared-producer 0.1.0\n"
+            );
+            assert_eq!(receipt["tool"]["sha256"], receipt["process"]["sha256"]);
             for process in [&receipt["process"], &receipt["tool"]["version"]] {
                 assert_eq!(
                     process["environment"]["CHRONO_TEST_PREPARATION_JOB"],

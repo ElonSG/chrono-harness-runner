@@ -219,12 +219,23 @@ pub fn validate_binding(
             || file_identity(&tool.path)?.0 != tool.sha256
             || tool.version.failure.is_some()
             || tool.version.exit_code != 0
+            || tool.version.executable != tool.path
+            || tool.version.sha256 != tool.sha256
+            || tool.version.cwd != root
+            || tool.version.argv.first().map(String::as_str) != tool.path.to_str()
+            || declared["version_argv"] != serde_json::json!(&tool.version.argv[1..])
+            || tool.version.stdin_sha256 != sha256(&[])
+            || tool.version.stdout_sha256 != sha256(&tool.version.stdout_bytes)
+            || tool.version.stderr_sha256 != sha256(&tool.version.stderr_bytes)
+            || tool.version.stdout != String::from_utf8_lossy(&tool.version.stdout_bytes)
+            || tool.version.stderr != String::from_utf8_lossy(&tool.version.stderr_bytes)
             || declared["expected_version"]
                 .as_str()
                 .is_some_and(|v| tool.version.stdout.trim() != v)
         {
             return Err("prepared producer executable/version mismatch".into());
         }
+        crate::tool_version::check(declared, &expected.operation, &tool.version.stdout)?;
         if &serde_json::to_value(&a).map_err(|e| e.to_string())?
             != &serde_json::to_value(expected).map_err(|e| e.to_string())?
             || process.failure.is_some()

@@ -104,6 +104,8 @@ mod short_console;
 #[cfg(not(verus_keep_ghost))]
 pub mod source_coverage;
 #[cfg(not(verus_keep_ghost))]
+mod tool_version;
+#[cfg(not(verus_keep_ghost))]
 pub mod units;
 #[cfg(not(verus_keep_ghost))]
 pub mod verified_cli;
@@ -2957,6 +2959,7 @@ pub fn cli_main() -> std::process::ExitCode {
     }
     if let Some(
         operation @ ("observed-tool-v1"
+        | "tool-version-v1"
         | "compiler-output-v1"
         | "git-facts-v1"
         | "judge-evidence-v1"
@@ -3036,6 +3039,9 @@ pub fn cli_main() -> std::process::ExitCode {
                     std::io::stdin().lock(),
                     std::io::stdout().lock(),
                 ),
+                "tool-version-v1" => {
+                    tool_version::serve(std::io::stdin().lock(), std::io::stdout().lock())
+                }
                 "git-facts-v1" => git_facts_session::serve(
                     &cwd,
                     std::io::stdin().lock(),

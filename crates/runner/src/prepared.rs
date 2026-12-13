@@ -381,15 +381,15 @@ pub fn declaration(config: &Value) -> Result<Canonical, String> {
         {
             return Err("invalid check input action".into());
         }
-        let hits = config["tools"]
+        let mut hits = config["tools"]
             .as_array()
             .ok_or("missing tools")?
             .iter()
-            .filter(|t| t["id"] == a.tool)
-            .count();
-        if hits != 1 {
+            .filter(|t| t["id"] == a.tool);
+        let Some(tool) = hits.next().filter(|_| hits.next().is_none()) else {
             return Err(format!("missing/ambiguous input producer tool {}", a.tool));
-        }
+        };
+        crate::tool_version::validate(tool)?;
     }
     Ok(c)
 }
@@ -416,30 +416,41 @@ pub(crate) fn participate(root: &Path, args: &[&str]) -> Result<Option<crate::Cl
         .iter()
         .find(|t| t["id"] == action.tool)
         .ok_or("missing participation tool")?;
-    let program = crate::resolve_program(
+    let timeout = cfg["protocol"]["timeout_seconds"]
+        .as_u64()
+        .ok_or("participation timeout")?;
+    let limit = cfg["protocol"]["stdout_limit_bytes"]
+        .as_u64()
+        .ok_or("participation output bound")? as usize;
+    let observed = observe_producer(
         root,
-        tool["program"].as_str().ok_or("participation program")?,
-        env.get("PATH").map(String::as_str),
+        tool,
+        &action,
+        &env,
+        timeout,
+        limit,
+        ".chrono-harness/state/preparation/",
+    )?;
+    retain_original(
+        root,
+        ".chrono-harness/state/preparation/",
+        "worktree-version",
+        &serde_json::to_vec(&observed).map_err(|e| e.to_string())?,
     )?;
     let mut argv = action.argv.clone();
     argv.extend(args.iter().map(|s| s.to_string()));
     let spec = CommandSpec {
-        program: program.to_str().ok_or("participation path UTF-8")?.into(),
+        program: observed
+            .path
+            .to_str()
+            .ok_or("participation path UTF-8")?
+            .into(),
         args: argv,
         env,
-        timeout_seconds: cfg["protocol"]["timeout_seconds"]
-            .as_u64()
-            .ok_or("participation timeout")?,
-        output_limit_bytes: cfg["protocol"]["stdout_limit_bytes"]
-            .as_u64()
-            .ok_or("participation output bound")? as usize,
+        timeout_seconds: timeout,
+        output_limit_bytes: limit,
     };
-    let process = process_identities(run_process_observed(
-        root,
-        &spec,
-        &[],
-        &file_identity(&program)?.0,
-    )?);
+    let process = process_identities(run_process_observed(root, &spec, &[], &observed.sha256)?);
     let original_failure = |message: String| -> String {
         let retained = (|| {
             let mut receipt = serde_json::to_value(&process).map_err(|e| e.to_string())?;
@@ -607,14 +618,14 @@ fn environment(cfg: &Value, inputs: &Inputs) -> Result<(BTreeMap<String, String>
 #[cfg(not(verus_keep_ghost))]
 fn prelaunch_error(
     root: &Path,
-    req: &InputRequest,
+    directory: &str,
     prefix: &str,
     phase: &str,
     tool: &str,
     error: &str,
 ) -> String {
     let cause = short_console::brief(error);
-    match retain_original(root, &retention_directory(req), prefix, error.as_bytes()) {
+    match retain_original(root, directory, prefix, error.as_bytes()) {
         Ok(original) => format!(
             "input producer {phase} failed: {} | {cause}\nOriginal {phase}: {} (sha256 {})",
             short_console::brief(tool),
@@ -626,6 +637,75 @@ fn prelaunch_error(
             short_console::brief(tool)
         ),
     }
+}
+#[cfg(not(verus_keep_ghost))]
+fn observe_producer(
+    root: &Path,
+    t: &Value,
+    a: &Action,
+    env: &BTreeMap<String, String>,
+    timeout: u64,
+    limit: usize,
+    directory: &str,
+) -> Result<observation::Tool, String> {
+    let version: Vec<String> =
+        serde_json::from_value(t["version_argv"].clone()).map_err(|e| e.to_string())?;
+    if version.is_empty() {
+        return Err("producer requires version_argv".into());
+    }
+    let mut tool = observation::tool(
+        root,
+        t["program"].as_str().ok_or("producer program missing")?,
+        &version,
+        env,
+        timeout,
+        limit,
+    )
+    .map_err(|error| {
+        prelaunch_error(
+            root,
+            directory,
+            "producer-version",
+            "version probe",
+            &a.tool,
+            &error,
+        )
+    })?;
+    tool.version = process_identities(tool.version);
+    let outcome = if tool.version.failure.is_some() || tool.version.exit_code != 0 {
+        Err("version probe failed".to_string())
+    } else if t["expected_version"]
+        .as_str()
+        .is_some_and(|v| tool.version.stdout.trim() != v)
+    {
+        Err("version mismatch".to_string())
+    } else {
+        crate::tool_version::check(t, &a.operation, &tool.version.stdout)
+    };
+    if let Err(reason) = outcome {
+        let bytes = serde_json::to_vec(&tool).map_err(|e| e.to_string())?;
+        let original = retain_original(root, directory, "producer-version", &bytes)
+            .map_err(|e| format!(
+                "input producer {reason}; original version probe retention failed: {e}; original probe: {}",
+                String::from_utf8_lossy(&bytes)
+            ))?;
+        return Err(format!(
+            "input producer {reason}: {} | expected {} | observed {} | exit {} | {} | {}\nOriginal version probe: {}",
+            short_console::brief(&a.tool),
+            short_console::brief(t["expected_version"].as_str().unwrap_or("unavailable")),
+            short_console::brief(&tool.version.stdout),
+            tool.version.exit_code,
+            short_console::brief(
+                tool.version
+                    .failure
+                    .as_deref()
+                    .unwrap_or("no transport failure")
+            ),
+            short_console::brief(&tool.version.stderr),
+            original.path
+        ));
+    }
+    Ok(tool)
 }
 #[cfg(not(verus_keep_ghost))]
 fn invoke(
@@ -647,57 +727,7 @@ fn invoke(
     let limit = cfg["protocol"]["stdout_limit_bytes"]
         .as_u64()
         .ok_or("producer bound missing")? as usize;
-    let version: Vec<String> =
-        serde_json::from_value(t["version_argv"].clone()).map_err(|e| e.to_string())?;
-    let mut tool = match observation::tool(
-        root,
-        t["program"].as_str().ok_or("producer program missing")?,
-        &version,
-        env,
-        timeout,
-        limit,
-    ) {
-        Ok(tool) => tool,
-        Err(error) => {
-            return Err(prelaunch_error(
-                root,
-                req,
-                "producer-version",
-                "version probe",
-                &a.tool,
-                &error,
-            ));
-        }
-    };
-    tool.version = process_identities(tool.version);
-    if tool.version.failure.is_some()
-        || tool.version.exit_code != 0
-        || t["expected_version"]
-            .as_str()
-            .is_some_and(|v| tool.version.stdout.trim() != v)
-    {
-        let bytes = serde_json::to_vec(&tool).map_err(|e| e.to_string())?;
-        let original = retain_original(root, &retention_directory(req), "producer-version", &bytes)
-            .map_err(|e| format!(
-                "input producer version mismatch; original version probe retention failed: {e}; original probe: {}",
-                String::from_utf8_lossy(&bytes)
-            ))?;
-        return Err(format!(
-            "input producer version mismatch: {} | expected {} | observed {} | exit {} | {} | {}\nOriginal version probe: {}",
-            short_console::brief(&a.tool),
-            short_console::brief(t["expected_version"].as_str().unwrap_or("unavailable")),
-            short_console::brief(&tool.version.stdout),
-            tool.version.exit_code,
-            short_console::brief(
-                tool.version
-                    .failure
-                    .as_deref()
-                    .unwrap_or("no transport failure")
-            ),
-            short_console::brief(&tool.version.stderr),
-            original.path
-        ));
-    }
+    let tool = observe_producer(root, t, a, env, timeout, limit, &retention_directory(req))?;
     let input = serde_json::to_vec(req).map_err(|e| e.to_string())?;
     let spec = CommandSpec {
         program: tool.path.to_str().ok_or("producer path UTF-8")?.into(),
@@ -711,7 +741,7 @@ fn invoke(
         Err(error) => {
             return Err(prelaunch_error(
                 root,
-                req,
+                &retention_directory(req),
                 "acquisition",
                 "acquisition",
                 &a.tool,

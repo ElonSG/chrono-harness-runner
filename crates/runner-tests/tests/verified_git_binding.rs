@@ -826,11 +826,20 @@ fn captured_registry_requires_one_matching_slot_and_preserves_the_declared_path(
 }
 
 #[cfg_attr(not(verus_keep_ghost), test)]
-fn null_version_is_scoped_only_and_missing_empty_or_wrong_types_are_rejected() {
+fn a_selected_feature_compares_version_components_numerically() {
+    expect_true(policy::at_least((2, 10, 0), (2, 9, 10)));
+    expect_true(policy::at_least((2, 9, 10), (2, 9, 10)));
+    expect_true(!policy::at_least((2, 9, 9), (2, 9, 10)));
+    expect_true(!policy::at_least((2, 9, 9), (3, 0, 0)));
+}
+
+#[cfg_attr(not(verus_keep_ghost), test)]
+fn omitted_and_null_versions_are_scoped_only_and_invalid_values_are_rejected() {
     proof { reveal_strlit(""); reveal_strlit("version"); }
     expect_true(policy::valid_version(4, true, true, None));
     expect_true(!policy::valid_version(3, true, true, None));
-    expect_true(!policy::valid_version(4, false, true, None));
+    expect_true(policy::valid_version(4, false, true, None));
+    expect_true(!policy::valid_version(3, false, true, None));
     expect_true(!policy::valid_version(4, true, false, None));
     expect_true(!policy::valid_version(4, true, false, Some("")));
     expect_true(policy::valid_version(4, true, false, Some("version")));
@@ -873,7 +882,7 @@ fn binding_tool_checks_program_before_all_other_invalid_fields() {
         Some((None, None, None))), "missing program");
     expect_identity_error(policy::admit_binding_tool(4, Some(""), (false, false, None), None,
         Some((None, None, None))), "missing program");
-    expect_identity_error(policy::admit_binding_tool(4, Some("git"), (false, false, None), None,
+    expect_identity_error(policy::admit_binding_tool(4, Some("git"), (true, false, None), None,
         Some((None, None, None))), "facts_git requires an expected version, or null in v4");
 }
 
@@ -883,8 +892,8 @@ fn binding_tool_keeps_v3_v4_null_and_nonempty_version_boundaries() {
     let error = "facts_git requires an expected version, or null in v4";
     expect_identity_error(policy::admit_binding_tool(3, Some("git"), (true, true, None),
         Some("PATH-once"), None), error);
-    expect_identity_error(policy::admit_binding_tool(4, Some("git"), (false, true, None),
-        Some("PATH-once"), None), error);
+    expect_true(policy::admit_binding_tool(4, Some("git"), (false, true, None),
+        Some("PATH-once"), None).is_ok());
     expect_identity_error(policy::admit_binding_tool(4, Some("git"), (true, false, None),
         Some("PATH-once"), None), error);
     expect_identity_error(policy::admit_binding_tool(4, Some("git"), (true, false, Some("")),

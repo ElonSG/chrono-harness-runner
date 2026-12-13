@@ -362,6 +362,59 @@ fn scoped_facts_observe_git_without_a_host_allowlist_and_recheck_its_bytes() {
 }
 
 #[test]
+fn facts_use_the_bound_version_for_selected_features_and_preserve_command_failure() {
+    let mut h = observed_host();
+    h.config["tools"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("expected_version");
+    let respond = |exit: i32, output: &str| {
+        fs::write(
+            h.root.join("tools/git-case.json"),
+            serde_json::to_vec(&json!({"root":h.root,"mode":"fixed-response",
+                "stdout":output,"stderr":"mock Git error","exit_code":exit}))
+            .unwrap(),
+        )
+        .unwrap();
+    };
+    for actual in [
+        "git version 2.39.5 (Apple Git-154)\n",
+        "git version 2.56.1\n",
+    ] {
+        respond(0, actual);
+        let reader = h.open().unwrap();
+        let observation = expanded_observation(&reader);
+        assert_eq!(observation["processes"][0]["stdout"], actual);
+        assert_eq!(observation["binding"]["path"], json!(h.tool));
+        assert_eq!(
+            observation["binding"]["sha256"],
+            sha256(&fs::read(&h.tool).unwrap())
+        );
+    }
+    respond(0, "git version 2.39.5 (Apple Git-154)\n");
+    h.config["tools"][0]["version_requirements"] = json!([
+        {"consumer":"facts_git","feature":"batch","minimum":"2.39.5"},
+        {"consumer":"other","feature":"different","minimum":"5.0.0"}
+    ]);
+    let reader = h.open().unwrap();
+    respond(17, "");
+    assert!(reader.git(&h.root, &["status"]).is_err());
+    let observed = expanded_observation(&reader);
+    assert_eq!(observed["processes"][1]["exit_code"], 17);
+    assert_eq!(observed["processes"][1]["stderr"], "mock Git error");
+    let failed = h.open().err().unwrap();
+    assert!(!failed.message.contains("minimum"));
+    respond(0, "git version 2.39.5 (Apple Git-154)\n");
+    h.config["tools"][0]["version_requirements"][0]["minimum"] = json!("2.40.0");
+    let failed = h.open().err().unwrap();
+    for field in ["facts_git", "batch", "2.40.0", "2.39.5"] {
+        assert!(failed.message.contains(field), "{}", failed.message);
+    }
+    h.config["tools"][0]["expected_version"] = json!("git version 2.39.5 (Apple Git-154)");
+    assert!(h.open().is_err());
+}
+
+#[test]
 fn scoped_observation_keeps_explicit_expectations_and_full_input_requirements() {
     let mut h = observed_host();
     h.config["schema_version"] = json!(3);

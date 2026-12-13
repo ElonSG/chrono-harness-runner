@@ -12,6 +12,10 @@ fn main() {
         println!("prepared-producer 0.1.0");
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some("fail") {
+        eprintln!("producer original failure");
+        std::process::exit(17);
+    }
     if std::env::args().nth(1).as_deref() == Some("malformed") {
         print!("{{}}");
         return;
