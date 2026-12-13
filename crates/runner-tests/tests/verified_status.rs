@@ -7,6 +7,9 @@ mod cli_contract;
 #[path = "../../runner/src/verified_status.rs"]
 mod policy;
 #[cfg(verus_keep_ghost)]
+#[path = "support/prepared_producer.rs"]
+mod prepared_producer;
+#[cfg(verus_keep_ghost)]
 #[path = "registration_reports.rs"]
 mod registration_reports;
 #[cfg(not(verus_keep_ghost))]

@@ -67,7 +67,7 @@ fn a_single_unknown_argument_does_not_start_the_native_pipeline(first: &str)
 
 fn matches_cargo_adapter(index: usize, digest: &String) -> (accepted: bool)
     ensures accepted == ((index == 0 && digest@ == "ba3218d1cb5d4c6dddbd6ea25568e163b52cf95fb4bb602685b35541cdfea6c1"@)
-        || (index == 1 && digest@ == "ebc96946d63723f53c78f7843973a56cb2aa98a5c2d5216b6bfe9c48c563f491"@)
+        || (index == 1 && digest@ == "68b669cbc9373d2e86a1a91f1c7443c6613fd474505356c6b7556d8a7b436b6f"@)
         || (index == 2 && digest@ == "97b60dd97b7539a3ece8231b23a7d1c1ac2053e175f20c14deaef76e7090e52d"@)
         || (index == 3 && digest@ == "798349e999358120d746cb64ce44a6bdbdc8b30995939851eff29d517868adea"@)
         || (index == 4 && digest@ == "5f129e159cb309ac8a4bbea4f956715193cdaf0f034ed97a0c06265d914d8bd9"@)
@@ -79,7 +79,7 @@ fn matches_cargo_adapter(index: usize, digest: &String) -> (accepted: bool)
 {
     match index {
         0 => *digest == "ba3218d1cb5d4c6dddbd6ea25568e163b52cf95fb4bb602685b35541cdfea6c1".to_string(),
-        1 => *digest == "ebc96946d63723f53c78f7843973a56cb2aa98a5c2d5216b6bfe9c48c563f491".to_string(),
+        1 => *digest == "68b669cbc9373d2e86a1a91f1c7443c6613fd474505356c6b7556d8a7b436b6f".to_string(),
         2 => *digest == "97b60dd97b7539a3ece8231b23a7d1c1ac2053e175f20c14deaef76e7090e52d".to_string(),
         3 => *digest == "798349e999358120d746cb64ce44a6bdbdc8b30995939851eff29d517868adea".to_string(),
         4 => *digest == "5f129e159cb309ac8a4bbea4f956715193cdaf0f034ed97a0c06265d914d8bd9".to_string(),

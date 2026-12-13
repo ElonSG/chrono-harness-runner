@@ -214,6 +214,7 @@
         "crates/runner/src/lib.rs",
         "crates/runner/src/ownership.rs",
         "crates/runner-tests/tests/cli_contract.rs",
+        "crates/runner-tests/tests/support/prepared_producer.rs",
         "crates/runner-tests/tests/registration_reports.rs"
       ]
     },
