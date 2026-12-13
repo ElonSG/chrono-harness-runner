@@ -240,7 +240,7 @@ struct Session {
     output_binding: Option<output::Binding>,
     collection: Option<(
         crate::retained_artifacts::retention::ReadScope,
-        Option<tempfile::TempDir>,
+        crate::full::CollectionSnapshot,
     )>,
 }
 #[cfg(not(verus_keep_ghost))]
@@ -323,7 +323,7 @@ impl Session {
                     None,
                     Some(&mut temporary),
                 )?;
-                collection = Some((lease, temporary));
+                collection = Some((lease, temporary.ok_or("missing collection baseline")?));
                 request.judge_id = judge;
                 request.seal()?;
                 header["request"] = json!(request);
@@ -732,8 +732,8 @@ pub fn serve(cwd: &Path, mut input: impl BufRead, mut out: impl Write) -> Result
         let result = crate::decode(&line).and_then(|op| session.execute(op));
         reply(&mut out, result)?;
     }
-    if let Some((_lease, Some(temporary))) = session.collection {
-        temporary.close().map_err(|error| error.to_string())?;
+    if let Some((_lease, mut temporary)) = session.collection {
+        temporary.close()?;
     }
     Ok(())
 }

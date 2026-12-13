@@ -1556,6 +1556,55 @@ pub fn prepare_request(
     )
 }
 
+/// The collecting judge reads this tree only while its Git session is open.
+/// Keep an open directory handle so a replacement cannot inherit cleanup.
+#[cfg(not(verus_keep_ghost))]
+pub(crate) struct CollectionSnapshot {
+    directory: Option<tempfile::TempDir>,
+    handle: fs::File,
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl CollectionSnapshot {
+    fn create(state: &Path) -> Result<(Self, PathBuf), String> {
+        use std::os::unix::fs::PermissionsExt;
+        let mut directory = tempfile::Builder::new()
+            .prefix("base-collection-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(state)
+            .map_err(|error| error.to_string())?;
+        let handle = fs::File::open(directory.path()).map_err(|error| error.to_string())?;
+        directory.disable_cleanup(true);
+        let path = directory.path().join("tree");
+        let snapshot = Self {
+            directory: Some(directory),
+            handle,
+        };
+        fs::create_dir(&path).map_err(|error| error.to_string())?;
+        Ok((snapshot, path))
+    }
+
+    pub(crate) fn close(&mut self) -> Result<(), String> {
+        use std::os::unix::fs::MetadataExt;
+        let Some(directory) = self.directory.take() else {
+            return Ok(());
+        };
+        let original = self.handle.metadata().map_err(|error| error.to_string())?;
+        let current = fs::symlink_metadata(directory.path()).map_err(|error| error.to_string())?;
+        if !current.is_dir() || original.dev() != current.dev() || original.ino() != current.ino() {
+            return Err("collection baseline directory changed; preserve it".into());
+        }
+        directory.close().map_err(|error| error.to_string())
+    }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl Drop for CollectionSnapshot {
+    fn drop(&mut self) {
+        let _ = self.close();
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[cfg(not(verus_keep_ghost))]
 pub(crate) fn prepare_request_with_snapshot(
@@ -1567,7 +1616,7 @@ pub(crate) fn prepare_request_with_snapshot(
     mut entry: Value,
     scope: Option<crate::units::Scope>,
     preparation: Option<Value>,
-    mut collection_temp: Option<&mut Option<tempfile::TempDir>>,
+    collection_temp: Option<&mut Option<CollectionSnapshot>>,
 ) -> Result<(Request, Vec<Binding>, facts::Reader, Value), String> {
     let profile = crate::load_selected_config(root, config_path)?;
     if let Some(crate::units::Scope::Collect { manifest }) = &scope {
@@ -1667,51 +1716,38 @@ pub(crate) fn prepare_request_with_snapshot(
     let state = no_symlink_parents(root, ".chrono-harness/state")?;
     fs::create_dir_all(&state).map_err(|e| e.to_string())?;
     let inventory = crate::retained_artifacts::retention::Inventory::adopted(root)?;
-    let snapshot = if let (Some(temporary), None) = (&mut collection_temp, &inventory) {
-        let dir = tempfile::Builder::new()
-            .prefix("base-collection-")
-            .tempdir_in(&state)
-            .map_err(|error| error.to_string())?;
-        let path = dir.path().join("tree");
-        **temporary = Some(dir);
-        path
+    let collecting = collection_temp.is_some();
+    let (snapshot, snapshot_publication, limit) = if let Some(temporary) = collection_temp {
+        let (dir, path) = CollectionSnapshot::create(&state)?;
+        *temporary = Some(dir);
+        let relative = path
+            .strip_prefix(root)
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or("collection snapshot outside host")?;
+        let limit = inventory
+            .as_ref()
+            .and_then(|owner| owner.output_limit("full-original", relative));
+        (path, None, limit)
     } else {
-        crate::retained_artifacts::retention::unique_path(&state, "base-", "")?
-    };
-    let initial = value!({"kind":"base-snapshot","base":base,"outcome":"not-established"});
-    let snapshot_publication = if collection_temp.is_some() {
-        crate::retained_artifacts::retention::create_adopted(
+        let path = crate::retained_artifacts::retention::unique_path(&state, "base-", "")?;
+        let publication = crate::retained_artifacts::retention::create_adopted_for_consumer(
             root,
             "full-original",
-            &snapshot,
+            &path,
             true,
-            initial,
-        )?
-    } else {
-        crate::retained_artifacts::retention::create_adopted_for_consumer(
-            root,
-            "full-original",
-            &snapshot,
-            true,
-            initial,
+            value!({"kind":"base-snapshot","base":base,"outcome":"not-established"}),
             None,
             "publication-recheck",
-        )?
+        )?;
+        let limit = publication.as_ref().map(|p| p.byte_limit());
+        (path, publication, limit)
     };
-    reader.export_limited(
-        root,
-        base,
-        &a,
-        &snapshot,
-        snapshot_publication
-            .as_ref()
-            .map(|p| p.byte_limit())
-            .unwrap_or(u64::MAX),
-    )?;
+    reader.export_limited(root, base, &a, &snapshot, limit.unwrap_or(u64::MAX))?;
     if let Some(publication) = snapshot_publication {
         publication.complete(value!({"kind":"base-snapshot","base":base,"identity":"fixed-source-data","completion":"not-established"}))?;
     }
-    if let (Some(inventory), None) = (inventory, collection_temp) {
+    if let Some(inventory) = inventory.filter(|_| !collecting) {
         if let Some(path) = snapshot.strip_prefix(root).ok().and_then(|p| p.to_str()) {
             inventory.reference_paths(
                 &format!("full-recovery:{}", sha256(config_path.as_bytes())),

@@ -1870,6 +1870,10 @@ impl Inventory {
             .get(producer)
             .is_some_and(|scopes| scopes.iter().any(|scope| path.starts_with(scope)))
     }
+    pub(crate) fn output_limit(&self, producer: &str, path: &str) -> Option<u64> {
+        self.accepts(producer, path)
+            .then_some(self.policy.max_output_bytes)
+    }
     /// Continue the same explicitly staged directory under its original EX
     /// capability. Completed originals are immutable; recovery accounting alone
     /// does not complete an interrupted publication. Domain qualification and
