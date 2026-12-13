@@ -168,6 +168,8 @@ runner 的生产和专属测试包各有 Cargo manifest，构建时读取仓库�
 
 CI 判官通过同一 `git-facts-v1` 进程读取两个固定提交的原件。开场 `{"mode":"scoped","config":null,"base":null,"candidate":"完整 OID"}` 使用普通 Git。登记了 Git 观察时提供 `config`，打开失败会返回原观察。需要为收集准备请求时，使用 `prepared-collection`，提供 `config`、`base`、`candidate`、`context`、`scope` 和目标 `judge`。回复同时包含封存的 `request`、选定的 `config` 和读取绑定 `bound`。后续 `tree-entries` 返回指定端点每个路径的 mode、kind、OID，`registry-at` 按给定登记路径返回原文和有效配置，`blob-batch` 按输入路径顺序返回原始字节。所有这些读取都记入该进程的 `observation`。
 
+`prepared-collection` 的基线树只供本次采集使用。调用方须在关闭会话前完成读取。Runner 在 `.chrono-harness/state/` 下创建独占目录，继续按匹配的 `full-original` 策略限制导出字节数。采集临时文件不登记为原件。会话关闭或返回错误时，Runner 核对目录身份后回收整棵树。目录被替换或进程被强制终止时可能留下数据，后续会话不会按名称清理旧目录。正式检查的报告、恢复原件和交接仍按原保管策略管理。
+
 收集会话持有准备出来的基线快照，直至宿主关闭 stdin。启用保管政策时，最后一个读取租约结束后由已登记的维护程序按期回收。普通宿主的临时目录在会话退出时回收。
 登记判官通过 `compiler-output-v1` 的 `source-declarations` 操作提交带有验证声明的文件、已登记操作及引用路径（`files`、`operations`、`reference_paths`）。runner 校验每项声明及证明根所用操作，并按输入顺序返回每条引用路径的规范性布尔值。无效声明返回原文件名和错误。
 

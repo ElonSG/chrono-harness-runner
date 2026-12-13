@@ -1263,6 +1263,134 @@ fn commit(h: &Host) -> String {
 }
 
 #[test]
+fn collection_baselines_belong_to_one_live_session() {
+    use chrono_harness::git_facts_session::serve;
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+
+    if !git_fixture::isolated("collection_baselines_belong_to_one_live_session") {
+        return;
+    }
+    for mode in ["none", "reports", "full", "bounded"] {
+        let mut host = Host::new(json!({"mode":"repository"}));
+        let root = &host.root;
+        let state = root.join(".chrono-harness/state");
+        fs::create_dir(&state).unwrap();
+        fs::write(root.join(".gitignore"), ".chrono-harness/state/\n").unwrap();
+        host.config["protocol"]["id"] = json!("chrono-judge/v1");
+        host.config["protocol"]["encoding"] = json!("UTF-8");
+        host.config["artifacts"] = json!([{"path":".chrono-harness/state/"}]);
+        host.config["execution_units"] = json!({
+            "units":{"one":{"tests":["one"],"report_path":".chrono-harness/state/one.json"}},
+            "shared_operations":{},"report_path":".chrono-harness/state/collected.json",
+            "collection_limits":{"manifest_bytes":1024,"report_bytes":1024}
+        });
+        for role in ["judges", "projects", "filemap", "workflow"] {
+            let path = format!(".chrono-harness/{role}.json");
+            fs::write(root.join(&path), br#"{"judges":[]}"#).unwrap();
+            host.config["registries"][role] = json!(path);
+        }
+        if mode != "none" {
+            let mut policy: Value =
+                serde_json::from_str(include_str!("fixtures/retention.json")).unwrap();
+            if mode == "reports" {
+                policy["producers"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("full-original");
+            } else if mode == "bounded" {
+                policy["max_output_bytes"] = json!(1);
+            }
+            fs::write(
+                root.join(".chrono-harness/retention.json"),
+                policy.to_string(),
+            )
+            .unwrap();
+        }
+        host.save();
+        let oid = commit(&host);
+        fs::write(state.join("context.json"), b"{}").unwrap();
+        fs::create_dir(state.join("base-collection-old")).unwrap();
+        fs::write(state.join("base-collection-old/error"), b"diagnostic").unwrap();
+        let header = json!({"mode":"prepared-collection","config":CONFIG,"base":oid,
+            "candidate":oid,"context":".chrono-harness/state/context.json",
+            "scope":{"kind":"collect","manifest":".chrono-harness/state/list.json"},"judge":"routes"});
+        let open = || {
+            let (mut client, server) = UnixStream::pair().unwrap();
+            let cwd = root.clone();
+            let worker = std::thread::spawn(move || {
+                serve(&cwd, BufReader::new(server.try_clone().unwrap()), server)
+            });
+            writeln!(client, "{header}").unwrap();
+            let mut reply = String::new();
+            BufReader::new(&client).read_line(&mut reply).unwrap();
+            let output: Result<Value, String> = serde_json::from_str(&reply).unwrap();
+            let tree =
+                output.map(|data| PathBuf::from(data["request"]["base"]["root"].as_str().unwrap()));
+            (client, worker, tree)
+        };
+        let (first, first_worker, first_tree) = open();
+        if mode == "bounded" {
+            drop(first);
+            first_worker.join().unwrap().unwrap();
+            let error = first_tree.unwrap_err();
+            assert!(error.contains("capacity"), "{error}");
+        } else {
+            let first_tree = first_tree.unwrap();
+            let (mut second, second_worker, second_tree) = open();
+            let second_tree = second_tree.unwrap();
+            assert_ne!(first_tree, second_tree);
+            assert!(first_tree.join(CONFIG).is_file());
+            if mode != "none" {
+                assert!(
+                    fs::read_dir(state.join("output-retention-v1/objects"))
+                        .unwrap()
+                        .next()
+                        .is_none()
+                );
+            }
+            drop(first);
+            first_worker.join().unwrap().unwrap();
+            assert!(second_tree.join(CONFIG).is_file());
+            second.write_all(b"{").unwrap();
+            drop(second);
+            assert!(second_worker.join().unwrap().is_err());
+            assert!(!first_tree.exists() && !second_tree.exists(), "{mode}");
+        }
+        assert_eq!(
+            fs::read(state.join("base-collection-old/error")).unwrap(),
+            b"diagnostic"
+        );
+        assert!(
+            fs::read_dir(&state).unwrap().all(|entry| {
+                let name = entry.unwrap().file_name();
+                !name.to_string_lossy().starts_with("base-") || name == "base-collection-old"
+            }),
+            "{mode}"
+        );
+        if mode == "full" {
+            let (client, worker, tree) = open();
+            let tree = tree.unwrap();
+            let session = tree.parent().unwrap();
+            assert_eq!(session.parent(), Some(state.as_path()));
+            fs::rename(session, state.join("moved")).unwrap();
+            fs::create_dir(session).unwrap();
+            fs::write(session.join("new"), b"unrelated").unwrap();
+            drop(client);
+            assert!(
+                worker
+                    .join()
+                    .unwrap()
+                    .unwrap_err()
+                    .contains("directory changed")
+            );
+            assert_eq!(fs::read(session.join("new")).unwrap(), b"unrelated");
+            assert!(state.join("moved/tree").join(CONFIG).is_file());
+        }
+    }
+}
+
+#[test]
 fn selected_platform_binds_both_candidate_files_and_request_observation() {
     if !git_fixture::isolated(
         "selected_platform_binds_both_candidate_files_and_request_observation",
