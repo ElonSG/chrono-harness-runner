@@ -25,8 +25,8 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "chrono-host-bootstrap"
-version = "0.1.27"
-source = "git+https://github.com/chrono-harness/chrono-harness-host-bootstrap?rev=64286ccde224d025b74dfde6453de877d5205be9#64286ccde224d025b74dfde6453de877d5205be9"
+version = "0.1.28"
+source = "git+https://github.com/chrono-harness/chrono-harness-host-bootstrap?rev=726c6e4c3dad6dd6363341247572ae3a55f32c51#726c6e4c3dad6dd6363341247572ae3a55f32c51"
 dependencies = [
  "hex",
  "libc",
