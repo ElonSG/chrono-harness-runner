@@ -8,5 +8,5 @@ publish = false
 [workspace]
 
 [dependencies]
-chrono-host-bootstrap = { git = "https://github.com/chrono-harness/chrono-harness-host-bootstrap", rev = "f2c8c540e0c07ab8186dfb3367e45252051101ee" }
+chrono-host-bootstrap = { git = "https://github.com/chrono-harness/chrono-harness-host-bootstrap", rev = "64286ccde224d025b74dfde6453de877d5205be9" }
 tempfile = "3"

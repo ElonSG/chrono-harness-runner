@@ -68,26 +68,26 @@ fn a_single_unknown_argument_does_not_start_the_native_pipeline(first: &str)
 fn matches_cargo_adapter(index: usize, digest: &String) -> (accepted: bool)
     ensures accepted == ((index == 0 && digest@ == "ba3218d1cb5d4c6dddbd6ea25568e163b52cf95fb4bb602685b35541cdfea6c1"@)
         || (index == 1 && digest@ == "6ba3709e137efdb40e1882066c4080f893e7a14759b3478a207b238129e2787b"@)
-        || (index == 2 && digest@ == "69b87b313d737103ef268ab02945da283797cf81504586990902041bdf96b106"@)
-        || (index == 3 && digest@ == "1646602eecb49349d36163bf98c02f237d5972ac799d7873b83b98232b6abe60"@)
+        || (index == 2 && digest@ == "97b60dd97b7539a3ece8231b23a7d1c1ac2053e175f20c14deaef76e7090e52d"@)
+        || (index == 3 && digest@ == "798349e999358120d746cb64ce44a6bdbdc8b30995939851eff29d517868adea"@)
         || (index == 4 && digest@ == "5f129e159cb309ac8a4bbea4f956715193cdaf0f034ed97a0c06265d914d8bd9"@)
         || (index == 5 && digest@ == "1c697a838a3c4c2aa7b0899a509bd86a3e6c6bd3144806499e7e069590680779"@)
         || (index == 6 && digest@ == "58d959b7155d7c23771690f10631ff223a767ff761b303911815e18c9dcd878a"@)
-        || (index == 7 && digest@ == "c6357be7816f6d5cc0d93b9c5214a2bf3daf04a11ddf6da0574b40953bfedb88"@)
-        || (index == 8 && digest@ == "d5c14466b7dbba522e266eb6a98f4f4867532ecb8a945b97c96873eae6e3baf6"@)
-        || (index == 9 && digest@ == "7e87a7f85c93b1e625cbb1f3747bd114336727afa7efa03e0c906656f756f2ee"@)),
+        || (index == 7 && digest@ == "0d4ba8006715f6a185dbeeb39b4b49d60a0fbb5d7c821d94942d2e605f7e50d2"@)
+        || (index == 8 && digest@ == "3770c4544f6a37caf1d410ff8e09a21e4c43719042d910ad9b964af6bf560e89"@)
+        || (index == 9 && digest@ == "165cfaffd70c9754fe43cd27fdc302c97ca04fd7f4d2526aff6325eac86f7855"@)),
 {
     match index {
         0 => *digest == "ba3218d1cb5d4c6dddbd6ea25568e163b52cf95fb4bb602685b35541cdfea6c1".to_string(),
         1 => *digest == "6ba3709e137efdb40e1882066c4080f893e7a14759b3478a207b238129e2787b".to_string(),
-        2 => *digest == "69b87b313d737103ef268ab02945da283797cf81504586990902041bdf96b106".to_string(),
-        3 => *digest == "1646602eecb49349d36163bf98c02f237d5972ac799d7873b83b98232b6abe60".to_string(),
+        2 => *digest == "97b60dd97b7539a3ece8231b23a7d1c1ac2053e175f20c14deaef76e7090e52d".to_string(),
+        3 => *digest == "798349e999358120d746cb64ce44a6bdbdc8b30995939851eff29d517868adea".to_string(),
         4 => *digest == "5f129e159cb309ac8a4bbea4f956715193cdaf0f034ed97a0c06265d914d8bd9".to_string(),
         5 => *digest == "1c697a838a3c4c2aa7b0899a509bd86a3e6c6bd3144806499e7e069590680779".to_string(),
         6 => *digest == "58d959b7155d7c23771690f10631ff223a767ff761b303911815e18c9dcd878a".to_string(),
-        7 => *digest == "c6357be7816f6d5cc0d93b9c5214a2bf3daf04a11ddf6da0574b40953bfedb88".to_string(),
-        8 => *digest == "d5c14466b7dbba522e266eb6a98f4f4867532ecb8a945b97c96873eae6e3baf6".to_string(),
-        9 => *digest == "7e87a7f85c93b1e625cbb1f3747bd114336727afa7efa03e0c906656f756f2ee".to_string(),
+        7 => *digest == "0d4ba8006715f6a185dbeeb39b4b49d60a0fbb5d7c821d94942d2e605f7e50d2".to_string(),
+        8 => *digest == "3770c4544f6a37caf1d410ff8e09a21e4c43719042d910ad9b964af6bf560e89".to_string(),
+        9 => *digest == "165cfaffd70c9754fe43cd27fdc302c97ca04fd7f4d2526aff6325eac86f7855".to_string(),
         _ => false,
     }
 }
