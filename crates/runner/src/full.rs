@@ -1556,42 +1556,194 @@ pub fn prepare_request(
     )
 }
 
-/// The collecting judge reads this tree only while its Git session is open.
-/// Keep an open directory handle so a replacement cannot inherit cleanup.
+/// Only this directory is disposable. No manifest is kept for the exported tree.
+#[cfg(not(verus_keep_ghost))]
+#[derive(serde::Deserialize, serde::Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct CollectionOwner {
+    name: String,
+    parent: String,
+    session: String,
+    tree: String,
+    marker: String,
+    reader: i32,
+}
+
 #[cfg(not(verus_keep_ghost))]
 pub(crate) struct CollectionSnapshot {
     directory: Option<tempfile::TempDir>,
     handle: fs::File,
+    owner: CollectionOwner,
 }
 
 #[cfg(not(verus_keep_ghost))]
 impl CollectionSnapshot {
-    fn create(state: &Path) -> Result<(Self, PathBuf), String> {
-        use std::os::unix::fs::PermissionsExt;
+    const ROOT: &str = ".chrono-harness/state/collection-baselines";
+    const MARKER: &str = ".owner-v1";
+    const KEEP: std::time::Duration = std::time::Duration::from_secs(86400);
+
+    fn owner(path: &Path, reader: i32) -> Result<CollectionOwner, String> {
+        use crate::artifact_disposal::identity;
+        let parent = path.parent().ok_or("collection parent")?;
+        Ok(CollectionOwner {
+            name: path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or("collection name")?
+                .into(),
+            parent: identity(parent)?,
+            session: identity(path)?,
+            tree: identity(&path.join("tree"))?,
+            marker: identity(&path.join(Self::MARKER))?,
+            reader,
+        })
+    }
+
+    fn create(root: &Path) -> Result<(Self, PathBuf), String> {
+        use std::io::Write;
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+        let parent = no_symlink_parents(root, Self::ROOT)?;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&parent)
+            .map_err(|e| e.to_string())?;
+        Self::maintain(root, std::time::SystemTime::now())?;
         let mut directory = tempfile::Builder::new()
-            .prefix("base-collection-")
+            .prefix("session-")
             .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir_in(state)
+            .tempdir_in(&parent)
             .map_err(|error| error.to_string())?;
-        let handle = fs::File::open(directory.path()).map_err(|error| error.to_string())?;
+        let path = directory.path();
+        let handle = fs::File::open(path).map_err(|e| e.to_string())?;
+        handle.try_lock_shared().map_err(|e| e.to_string())?;
+        let tree = path.join("tree");
+        fs::create_dir(&tree).map_err(|e| e.to_string())?;
+        let mut marker = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(path.join(Self::MARKER))
+            .map_err(|e| e.to_string())?;
+        // Judge CI spawns exec-with-descriptors-v1, which execs git-facts-v1
+        // in the same PID. The pipe's reader may outlive this process.
+        let owner = Self::owner(path, std::os::unix::process::parent_id() as i32)?;
+        marker
+            .write_all(&serde_json::to_vec(&owner).map_err(|e| e.to_string())?)
+            .and_then(|_| marker.sync_all())
+            .map_err(|e| e.to_string())?;
         directory.disable_cleanup(true);
-        let path = directory.path().join("tree");
-        let snapshot = Self {
-            directory: Some(directory),
-            handle,
+        Ok((
+            Self {
+                directory: Some(directory),
+                handle,
+                owner,
+            },
+            tree,
+        ))
+    }
+
+    fn maintain(root: &Path, now: std::time::SystemTime) -> Result<(), String> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let parent = no_symlink_parents(root, Self::ROOT)?;
+        for entry in fs::read_dir(&parent).map_err(|e| e.to_string())?.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str().filter(|name| name.starts_with("session-")) else {
+                continue;
+            };
+            let path = parent.join(name);
+            let Ok(handle) = fs::File::options()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+                .open(&path)
+            else {
+                continue;
+            };
+            if handle.try_lock().is_err() {
+                continue;
+            }
+            let Ok(owner) = Self::read_owner(&path, Some(now)) else {
+                continue;
+            };
+            let relative = format!("{}/{name}", Self::ROOT);
+            if !Self::reader_gone(owner.reader)
+                || crate::artifact_disposal::source_safe(root, &relative).is_err()
+            {
+                continue;
+            }
+            if no_symlink_parents(root, &relative).as_ref() == Ok(&path)
+                && Self::matches(&path, &handle, &owner)
+            {
+                fs::remove_dir_all(&path)
+                    .map_err(|e| format!("remove interrupted collection {name}: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn reader_gone(reader: i32) -> bool {
+        // Signal 0 only checks existence. Reused PIDs and permission errors defer cleanup.
+        reader > 1
+            && unsafe { libc::kill(reader, 0) } == -1
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    }
+
+    fn read_owner(
+        path: &Path,
+        expiry: Option<std::time::SystemTime>,
+    ) -> Result<CollectionOwner, String> {
+        use std::io::Read;
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        let marker = fs::File::options()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path.join(Self::MARKER))
+            .map_err(|e| e.to_string())?;
+        let meta = marker.metadata().map_err(|e| e.to_string())?;
+        if !meta.is_file()
+            || meta.nlink() != 1
+            || meta.len() > 1024
+            || expiry.is_some_and(|now| {
+                meta.modified()
+                    .ok()
+                    .and_then(|t| now.duration_since(t).ok())
+                    .is_none_or(|age| age < Self::KEEP)
+            })
+        {
+            return Err("collection ownership unavailable or protected".into());
+        }
+        let mut bytes = Vec::new();
+        marker
+            .take(1025)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        crate::decode(&bytes)
+    }
+
+    fn matches(path: &Path, handle: &fs::File, owner: &CollectionOwner) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let (Ok(held), Ok(current), Ok(entries)) = (
+            handle.metadata(),
+            fs::symlink_metadata(path),
+            fs::read_dir(path),
+        ) else {
+            return false;
         };
-        fs::create_dir(&path).map_err(|error| error.to_string())?;
-        Ok((snapshot, path))
+        current.is_dir()
+            && held.dev() == current.dev()
+            && held.ino() == current.ino()
+            && entries
+                .into_iter()
+                .all(|e| e.is_ok_and(|e| e.file_name() == "tree" || e.file_name() == Self::MARKER))
+            && Self::read_owner(path, None).as_ref() == Ok(owner)
+            && Self::owner(path, owner.reader).as_ref() == Ok(owner)
     }
 
     pub(crate) fn close(&mut self) -> Result<(), String> {
-        use std::os::unix::fs::MetadataExt;
         let Some(directory) = self.directory.take() else {
             return Ok(());
         };
-        let original = self.handle.metadata().map_err(|error| error.to_string())?;
-        let current = fs::symlink_metadata(directory.path()).map_err(|error| error.to_string())?;
-        if !current.is_dir() || original.dev() != current.dev() || original.ino() != current.ino() {
+        if !Self::matches(directory.path(), &self.handle, &self.owner) {
             return Err("collection baseline directory changed; preserve it".into());
         }
         directory.close().map_err(|error| error.to_string())
@@ -1603,6 +1755,11 @@ impl Drop for CollectionSnapshot {
     fn drop(&mut self) {
         let _ = self.close();
     }
+}
+
+#[cfg(all(feature = "retention-test", not(verus_keep_ghost)))]
+pub fn maintain_collection_at(root: &Path, now: std::time::SystemTime) -> Result<(), String> {
+    CollectionSnapshot::maintain(root, now)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1718,7 +1875,7 @@ pub(crate) fn prepare_request_with_snapshot(
     let inventory = crate::retained_artifacts::retention::Inventory::adopted(root)?;
     let collecting = collection_temp.is_some();
     let (snapshot, snapshot_publication, limit) = if let Some(temporary) = collection_temp {
-        let (dir, path) = CollectionSnapshot::create(&state)?;
+        let (dir, path) = CollectionSnapshot::create(root)?;
         *temporary = Some(dir);
         let relative = path
             .strip_prefix(root)
