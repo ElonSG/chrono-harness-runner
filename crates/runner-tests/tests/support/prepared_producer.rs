@@ -1,7 +1,26 @@
+#![allow(unexpected_cfgs)]
+#[cfg(verus_keep_ghost)]
+use crate::identifiers;
+#[cfg(not(verus_keep_ghost))]
 use chrono_harness::sha256;
+#[cfg(not(verus_keep_ghost))]
+use chrono_harness::{verified_identifiers as identifiers, verus};
+#[cfg(not(verus_keep_ghost))]
 use serde_json::{Value, json};
+#[cfg(not(verus_keep_ghost))]
 use std::io::{self, Read, Write};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
+verus! {
+fn failed_operation(argument: &str) -> (failed: bool)
+    ensures failed == (argument@ == "fail"@),
+{
+    identifiers::equal_text(argument, "fail")
+}
+}
+
+#[cfg(not(verus_keep_ghost))]
 fn main() {
     assert_eq!(
         std::env::var("CHRONO_TEST_AUTHENTICATION").unwrap(),
@@ -11,6 +30,14 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("version") {
         println!("prepared-producer 0.1.0");
         return;
+    }
+    if std::env::args()
+        .nth(1)
+        .as_deref()
+        .is_some_and(failed_operation)
+    {
+        eprintln!("producer original failure");
+        std::process::exit(17);
     }
     if std::env::args().nth(1).as_deref() == Some("malformed") {
         print!("{{}}");

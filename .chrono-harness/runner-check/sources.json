@@ -26,6 +26,7 @@
         "crates/runner/src/route_evidence.rs",
         "crates/runner/src/verified_cli.rs",
         "crates/runner/src/trace_source.rs",
+        "crates/runner/src/tool_version.rs",
         "crates/runner/src/diagnostic_session.rs",
         "crates/runner/src/process_error.rs",
         "crates/runner/src/short_console.rs",
@@ -159,6 +160,7 @@
         "crates/runner/src/verified_paths.rs",
         "crates/runner/src/facts_configs.rs",
         "crates/runner/src/invocation_query.rs",
+        "crates/runner/src/tool_version.rs",
         "crates/runner/src/finding_registry.rs"
       ]
     },
@@ -188,6 +190,7 @@
       "sources": [
         "crates/runner-tests/tests/verified_fixture.rs",
         "crates/runner-tests/tests/support/cli_child.rs",
+        "crates/runner-tests/tests/support/prepared_producer.rs",
         "crates/runner-tests/tests/support/isolated_capability.rs",
         "crates/runner-tests/tests/support/native_executable.rs",
         "crates/test-process/src/lib.rs",
@@ -290,6 +293,7 @@
         "crates/runner/src/verified_paths.rs",
         "crates/runner/src/facts_configs.rs",
         "crates/runner/src/invocation_query.rs",
+        "crates/runner/src/tool_version.rs",
         "crates/runner/src/finding_registry.rs"
       ]
     },

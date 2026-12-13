@@ -4,6 +4,9 @@
 #[path = "support/cli_child.rs"]
 mod cli_child;
 #[cfg(verus_keep_ghost)]
+#[path = "support/prepared_producer.rs"]
+mod prepared_producer;
+#[cfg(verus_keep_ghost)]
 extern crate chrono_identifiers as identifiers;
 #[path = "support/isolated_capability.rs"]
 mod isolation;

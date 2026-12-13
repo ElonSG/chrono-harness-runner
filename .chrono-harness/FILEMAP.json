@@ -1787,7 +1787,16 @@
           "kind": "test-execution",
           "to": "test:runner"
         }
-      ]
+      ],
+      "verification": {
+        "role": "program",
+        "roots": [
+          {
+            "path": "crates/runner-tests/tests/verified_fixture.rs",
+            "operation": "runner.verify"
+          }
+        ]
+      }
     },
     {
       "path": "crates/runner-tests/tests/support/process_lifecycle.rs",
@@ -2674,6 +2683,31 @@
           {
             "path": ".chrono-harness/ci/cargo-root-proof.rs",
             "operation": "verify.cargo-root-bindings"
+          }
+        ]
+      }
+    },
+    {
+      "path": "crates/runner/src/tool_version.rs",
+      "owner": "runner",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:runner"
+        }
+      ],
+      "verification": {
+        "role": "program",
+        "roots": [
+          {
+            "path": "crates/runner/src/verified_git_binding.rs",
+            "operation": "runner.verify"
+          },
+          {
+            "path": "crates/runner-tests/tests/verified_git_binding.rs",
+            "operation": "runner.verify"
           }
         ]
       }

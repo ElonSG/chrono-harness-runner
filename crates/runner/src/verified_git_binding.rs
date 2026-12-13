@@ -42,6 +42,13 @@ pub use finding_registry::{BoundGitCommand, RecordedGitCommand};
 #[path = "invocation_query.rs"]
 mod invocation_query;
 #[cfg(verus_keep_ghost)]
+#[path = "tool_version.rs"]
+pub mod tool_version;
+#[cfg(not(verus_keep_ghost))]
+pub use crate::tool_version::at_least;
+#[cfg(verus_keep_ghost)]
+pub use tool_version::at_least;
+#[cfg(verus_keep_ghost)]
 #[path = "facts_configs.rs"]
 mod selector_admission;
 #[cfg(not(verus_keep_ghost))]
@@ -1297,18 +1304,18 @@ pub fn admit_git_guard_presence<'a>(id: &'a str, presence: Option<&str>, digest_
 }
 
 pub open spec fn binding_version(schema: u64, present: bool, null: bool, text: Option<&str>) -> bool {
-    present && match text {
-        Some(value) => value@.len() > 0,
-        None => schema == 4 && null,
+    match text {
+        Some(value) => present && value@.len() > 0,
+        None => schema == 4 && (!present || null),
     }
 }
 
 pub fn valid_version(schema: u64, present: bool, null: bool, text: Option<&str>) -> (valid: bool)
     ensures valid == binding_version(schema, present, null, text),
 {
-    present && match text {
-        Some(value) => !value.is_empty(),
-        None => schema == 4 && null,
+    match text {
+        Some(value) => present && !value.is_empty(),
+        None => schema == 4 && (!present || null),
     }
 }
 

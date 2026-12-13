@@ -151,6 +151,7 @@
       "title": "记录真实执行上下文",
       "behavior": "绑定实际 argv、cwd、固定候选、已启动的进程与具名输出。通过 chrono-git-facts/v2 交付实际 Git 观察。",
       "acceptance": [
+        "v4 facts_git 可省略 expected_version 或填 null，仍记录同一 Git 的版本进程和摘要。显式约束、输入身份、探测与实际命令失败均保留原有判定。",
         "固定基线快照先按树中 OID 核验候选文件。候选缺失或内容不同的大文件由已绑定的 Git 写入私有临时文件，实测长度和 Git blob OID 相符后才写入快照。请求保留实际命令原件，并执行登记的单对象输出与快照容量上限。",
         "已绑定的汇总 Git 会话按固定候选的来源平台选择表、Git 程序与摘要读取单元两端的登记原件。捕获文档可恢复相同的登记身份；篡改选择或来源绑定时报告错误。",
         "接收方能从同一请求还原 Git 调用与退出；缺失原事实时保留输入不足。",
@@ -398,6 +399,7 @@
       "title": "运行时的权限与输入边界",
       "behavior": "Runner 解析命令、绑定输入、启动登记的执行物并汇总原始结果。判官根据宿主登记决定允许的快照、测试范围及分支规则。",
       "acceptance": [
+        "Git 事实、输入准备与工作树参与动作只比较为该调用登记的 version_requirements。判官通过 tool-version-v1 传入 requirements、consumers 和 stdout，满足条件输出 ok 为 true 并退出 0。版本不足或无法确认时退出 2，报告调用方、功能、最低版本和观察值。缺省约束保留实际版本与每次执行身份。",
         "更换已登记判官会改变相应判定，仍可从原始进程记录核对同一输入；缺失报告时返回具体错误。"
       ],
       "requires": []
@@ -451,6 +453,20 @@
     }
   ],
   "deliveries": [
+    {
+      "requirement": "runner/git-facts-evidence",
+      "tag": "v0.1.48",
+      "change": "fixed",
+      "state": "ready",
+      "evidence": ["https://github.com/chrono-harness/chrono-harness-runner/issues/404"]
+    },
+    {
+      "requirement": "runner/runtime-responsibilities",
+      "tag": "v0.1.48",
+      "change": "changed",
+      "state": "ready",
+      "evidence": ["https://github.com/chrono-harness/chrono-harness-runner/issues/404"]
+    },
     {
       "requirement": "runner/linux-arm64-release",
       "tag": "v0.1.30",
