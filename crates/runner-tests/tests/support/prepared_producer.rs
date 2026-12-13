@@ -1,6 +1,6 @@
 #![allow(unexpected_cfgs)]
 #[cfg(verus_keep_ghost)]
-use super::scope_text as identifiers;
+use crate::identifiers;
 #[cfg(not(verus_keep_ghost))]
 use chrono_harness::sha256;
 #[cfg(not(verus_keep_ghost))]

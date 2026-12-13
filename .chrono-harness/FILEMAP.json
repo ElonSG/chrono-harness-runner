@@ -1792,7 +1792,7 @@
         "role": "program",
         "roots": [
           {
-            "path": "crates/runner-tests/tests/verified_status.rs",
+            "path": "crates/runner-tests/tests/verified_fixture.rs",
             "operation": "runner.verify"
           }
         ]

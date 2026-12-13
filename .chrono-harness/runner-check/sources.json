@@ -190,6 +190,7 @@
       "sources": [
         "crates/runner-tests/tests/verified_fixture.rs",
         "crates/runner-tests/tests/support/cli_child.rs",
+        "crates/runner-tests/tests/support/prepared_producer.rs",
         "crates/runner-tests/tests/support/isolated_capability.rs",
         "crates/runner-tests/tests/support/native_executable.rs",
         "crates/test-process/src/lib.rs",
@@ -214,7 +215,6 @@
         "crates/runner/src/lib.rs",
         "crates/runner/src/ownership.rs",
         "crates/runner-tests/tests/cli_contract.rs",
-        "crates/runner-tests/tests/support/prepared_producer.rs",
         "crates/runner-tests/tests/registration_reports.rs"
       ]
     },
