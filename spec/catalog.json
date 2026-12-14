@@ -177,7 +177,9 @@
       "title": "固定提交上的统一检查",
       "behavior": "本地与 CI 从宿主根目录调用同一 check。它核对实际检出、基线和候选的完整提交、配置原字节和上下文，并把判官结果绑定到本轮报告。",
       "acceptance": [
-        "传入短 SHA、与候选不符的配置、索引或未登记输入时拒绝本轮快照；缺少祖先对象返回 E_HISTORY_MISSING。"
+        "传入短 SHA、与候选不符的配置、索引或未登记输入时拒绝本轮快照；缺少祖先对象返回 E_HISTORY_MISSING。",
+        "短命令优先列出失败操作、退出码或信号、可回查的原件路径或报告内位置。没有进程回执时明示缺失，另列依赖阻塞。压缩报告需要展开时给出操作名。摘要不得回显操作的原始输出。",
+        "直接验证保留进程异常、参数不符、非零退出、证明错误和报告无效的区别。拒绝零项验证，只有成功且符合原合同的整根证明才可接纳。"
       ],
       "details": "两个提交可无祖先关系，按树比较 DELTA。源树内跟踪的产物仍参加核对，仅对登记生成目录作字面区分大小写的排除。暂存、未暂存及未登记忽略文件触发 E_SNAPSHOT_DIRTY，不支持的输入类型触发 E_INPUT_UNSUPPORTED。context 绑定 base、candidate、dev_tip、branch_ref、fork_point、branch_started_at、observed_at、operation 和 integration_evidence，schema 2 还需 run_kind。只运行候选判官。显式配置调用返回完整 JSON，短命令给出状态、退出码和唯一报告地址。只有适用输入、政策、执行物、工具链、环境完整一致且求值确定时能宣称同判；证据不足记 parity:unestablished。",
       "requires": []

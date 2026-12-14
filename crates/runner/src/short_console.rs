@@ -214,7 +214,9 @@ pub(crate) fn producer_cause(stderr: &str, stdout: &str) -> String {
 pub fn completed(code: u8, text: &str) -> Result<String, String> {
     let mut report: Report = serde_json::from_str(text).map_err(|e| e.to_string())?;
     // Scoped publication may retain only the producer's compressed response.
-    if code != 0 && report.tests.is_none() && report.derived_fields.iter().any(|k| k == "tests") {
+    let recover_tests =
+        code != 0 && report.tests.is_none() && report.derived_fields.iter().any(|k| k == "tests");
+    if recover_tests {
         let mut expanded = crate::full::expand_scoped_report(crate::json(text.as_bytes())?)?;
         report.tests =
             serde_json::from_value(expanded["tests"].take()).map_err(|e| e.to_string())?;
@@ -261,7 +263,12 @@ pub fn completed(code: u8, text: &str) -> Result<String, String> {
                     None if op.status == "blocked" => "not run".into(),
                     None => "no process receipt".into(),
                 };
-                let pointer = format!("/tests/{group}/{index}");
+                let prefix = if recover_tests {
+                    "expand-scoped-report "
+                } else {
+                    ""
+                };
+                let pointer = format!("{prefix}/tests/{group}/{index}");
                 let locator = op
                     .original
                     .as_ref()

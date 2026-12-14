@@ -458,15 +458,22 @@ fn failed_verification_locates_original_without_disclosing_its_streams() {
     assert!(!summary.contains("GLIBC"));
     assert!(!summary.contains("build"));
 
+    report["tests"]["executed"][3]["original"]["path"] = json!("x".repeat(512));
     report["judges"] = json!([{"id":"projects","state":"completed",
         "response":{"status":"error","outputs":{"tests":report["tests"]}}}]);
     chrono_harness::full::compact_scoped_report(&mut report).unwrap();
     assert!(report.get("tests").is_none());
-    assert!(
-        completed(2, &report.to_string())
-            .unwrap()
-            .contains("state/operation-1/result.json")
-    );
+    let compact = completed(2, &report.to_string()).unwrap();
+    assert!(compact.contains("state/operation-1/result.json"));
+    let restored = chrono_harness::full::expand_scoped_report(report).unwrap();
+    for (name, pointer) in [
+        ("verify.spawn", "/tests/executed/2"),
+        ("verify.arithmetic", "/tests/executed/3"),
+        ("package", "/tests/blocked/0"),
+    ] {
+        assert!(compact.contains(&format!("expand-scoped-report {pointer}")));
+        assert_eq!(restored.pointer(pointer).unwrap()["operation"], name);
+    }
 }
 
 #[test]

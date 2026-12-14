@@ -204,6 +204,12 @@ CI 的编译器输出由固定候选的 `git-facts-v1` 会话核验。候选 `tr
 并按 `derived_fields` 恢复重复的汇总字段。随后用 `retained-judges` 验证原始请求和进程。
 已发布的内联报告也可以读入。归档、传输和恢复使用原始物理文件的摘要。
 
+短命令 `chrono-harness check` 优先显示失败操作、退出码或信号及该次操作的记录，另列依赖阻塞。
+例如 `verify.arithmetic` 退出 1 时，可从行内的原件路径查看验证进程的 stderr。
+如果显示 `/tests/executed/1`，请打开 `Original report` 指向的报告，按这个 JSON 指针读取第二个执行记录。
+指针前有 `expand-scoped-report` 时，先用上方同名操作恢复逻辑报告，再按指针读取。
+没有进程回执时显示 `no process receipt`，阻塞而未运行时显示 `not run`。
+
 新封存的执行单元请求在 `observations.verified_registry_batches` 登记固定端点的快照读取方式。绑定的 Git 读取器用实际进程验证该提交和树，再批量取得该端点的登记文档与 FILEMAP 分片。判官收到每个文件的原始字节与解析值。批次与封存请求重复的 stdout 继续按原有摘要和长度恢复。
 
 在执行单元的判官响应中，Git 进程记录可用 `chrono-request-git-process/v1` 将本次观测的 stdout 绑定到同一请求的 `observations.git_facts.processes[stdout_from_request]`。每次调用保留自己的参数、退出、stderr、stdout 长度和摘要。调用 `judge-evidence-v1` 的 `expand-process` 时传入这条 `process` 和原请求的 `request_git_facts` 即可读取原始字节。请求选择 `git_environment_from_request` 时，后续 Git 进程用 `environment_from_request` 标记与它环境完全相同的原请求进程。重放时对照该进程的环境摘要，并保留本次进程的独立身份。超限错误显示报告元数据字节和各判官实际 stdout、stderr 的长度。
