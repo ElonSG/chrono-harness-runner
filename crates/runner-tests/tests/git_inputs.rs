@@ -1262,6 +1262,112 @@ fn commit(h: &Host) -> String {
     String::from_utf8(output.stdout).unwrap().trim().into()
 }
 
+// Run the same Rust test process as a pipe reader and a producer. Only the
+// producer receives SIGKILL. The parent has to protect the live baseline.
+#[test]
+fn interrupted_collection_process() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    let Some(root) = std::env::var_os("CHRONO_COLLECTION_FIXTURE_ROOT") else {
+        return;
+    };
+    let root = PathBuf::from(root);
+    if std::env::var_os("CHRONO_COLLECTION_PRODUCER").is_some() {
+        chrono_harness::git_facts_session::serve(
+            &root,
+            std::io::stdin().lock(),
+            std::io::stdout().lock(),
+        )
+        .unwrap();
+        panic!("producer returned before interruption");
+    }
+    let mut producer = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "interrupted_collection_process", "--nocapture"])
+        .env("CHRONO_COLLECTION_PRODUCER", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(
+        producer.stdin.as_mut().unwrap(),
+        "{}",
+        std::env::var("CHRONO_COLLECTION_HEADER").unwrap()
+    )
+    .unwrap();
+    let reply = BufReader::new(producer.stdout.take().unwrap())
+        .lines()
+        .find_map(|line| {
+            let line = line.unwrap();
+            serde_json::from_str::<Result<Value, String>>(&line[line.find('{')?..]).ok()
+        })
+        .unwrap()
+        .unwrap();
+    let tree = PathBuf::from(reply["request"]["base"]["root"].as_str().unwrap());
+    assert!(tree.join(CONFIG).is_file());
+    producer.kill().unwrap();
+    assert!(!producer.wait().unwrap().success());
+    chrono_harness::full::maintain_collection_at(
+        &root,
+        std::time::SystemTime::now() + std::time::Duration::from_secs(86401),
+    )
+    .unwrap();
+    assert!(
+        tree.join(CONFIG).is_file(),
+        "live pipe reader lost its baseline"
+    );
+}
+
+#[cfg(test)]
+fn interrupted_collection(root: &std::path::Path, header: &Value) {
+    use chrono_harness::full::maintain_collection_at;
+    use std::time::{Duration, SystemTime};
+    let result = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "interrupted_collection_process"])
+        .env("CHRONO_COLLECTION_FIXTURE_ROOT", root)
+        .env("CHRONO_COLLECTION_HEADER", header.to_string())
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let parent = root.join(".chrono-harness/state/collection-baselines");
+    let path = fs::read_dir(&parent)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let tree = path.join("tree");
+    let now = SystemTime::now();
+    let expired = now + Duration::from_secs(86401);
+    let marker = fs::read(path.join(".owner-v1")).unwrap();
+    for i in 0..1000 {
+        fs::write(tree.join(format!("member-{i}")), b"data").unwrap();
+    }
+    assert_eq!(fs::read_dir(&path).unwrap().count(), 2);
+    assert_eq!(marker, fs::read(path.join(".owner-v1")).unwrap());
+    maintain_collection_at(root, now).unwrap();
+    let held = fs::File::open(&path).unwrap();
+    held.try_lock_shared().unwrap();
+    maintain_collection_at(root, expired).unwrap();
+    assert!(tree.is_dir());
+    drop(held);
+    let protected = parent.join("session-unregistered");
+    fs::create_dir(&protected).unwrap();
+    fs::write(protected.join("diagnostic"), b"original").unwrap();
+    std::os::unix::fs::symlink(&protected, parent.join("session-link")).unwrap();
+    std::os::unix::fs::symlink(&protected, tree.join("out")).unwrap();
+    let moved = parent.join("session-moved");
+    fs::rename(&tree, &moved).unwrap();
+    fs::create_dir(&tree).unwrap();
+    maintain_collection_at(root, expired).unwrap();
+    assert!(tree.is_dir());
+    fs::remove_dir(&tree).unwrap();
+    fs::rename(&moved, &tree).unwrap();
+    maintain_collection_at(root, expired).unwrap();
+    assert!(!path.exists());
+    assert_eq!(fs::read(protected.join("diagnostic")).unwrap(), b"original");
+    assert!(parent.join("session-link").is_symlink());
+}
+
 #[test]
 fn collection_baselines_belong_to_one_live_session() {
     use chrono_harness::git_facts_session::serve;
@@ -1368,11 +1474,14 @@ fn collection_baselines_belong_to_one_live_session() {
             }),
             "{mode}"
         );
+        let parent = state.join("collection-baselines");
+        assert_eq!(fs::read_dir(&parent).unwrap().count(), 0);
         if mode == "full" {
+            interrupted_collection(root, &header);
             let (client, worker, tree) = open();
             let tree = tree.unwrap();
             let session = tree.parent().unwrap();
-            assert_eq!(session.parent(), Some(state.as_path()));
+            assert_eq!(session.parent(), Some(parent.as_path()));
             fs::rename(session, state.join("moved")).unwrap();
             fs::create_dir(session).unwrap();
             fs::write(session.join("new"), b"unrelated").unwrap();
