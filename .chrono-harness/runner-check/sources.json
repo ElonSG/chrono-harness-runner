@@ -302,6 +302,7 @@
       "manifest": "crates/proofs/expectations/Cargo.toml",
       "sources": [
         "crates/runner-tests/tests/verified_cli.rs",
+        "crates/runner-tests/tests/runtime_logging.rs",
         "crates/runner/src/verified_cli.rs",
         "crates/runner/src/trace_source.rs",
         "crates/runner/src/diagnostic_session.rs",

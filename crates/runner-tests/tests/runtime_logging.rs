@@ -1,9 +1,33 @@
+#![allow(unexpected_cfgs)]
+#[cfg(verus_keep_ghost)]
+use super::policy as cli;
+#[cfg(not(verus_keep_ghost))]
+use chrono_harness::verified_cli as cli;
+#[cfg(not(verus_keep_ghost))]
+use verus_builtin_macros::verus;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+verus! {
+/// The process error and a subsequent blocked operation are both visible.
+pub(crate) fn visible_failure_pair(failed: &str, blocked: &str) -> (ok: bool)
+    ensures ok == ((failed@ == "failed"@ || failed@ == "error"@) && blocked@ == "blocked"@),
+{
+    cli::display_operation(failed) && failed != "blocked" && blocked == "blocked"
+        && cli::display_operation(blocked)
+}
+}
+
+#[cfg(not(verus_keep_ghost))]
 use serde_json::{Value, json};
+#[cfg(not(verus_keep_ghost))]
 use std::{fs, path::Path, process::Command};
 
+#[cfg(not(verus_keep_ghost))]
 fn binary() -> std::path::PathBuf {
     env!("CARGO_BIN_EXE_chrono-harness-test-cli").into()
 }
+#[cfg(not(verus_keep_ghost))]
 fn policy(root: &Path, max_bytes: u64) {
     fs::create_dir_all(root.join(".chrono-harness")).unwrap();
     fs::write(
@@ -418,6 +442,10 @@ fn failed_verification_locates_original_without_disclosing_its_streams() {
             "blocked":[{"operation":"package","status":"blocked","receipt":null}]}
     });
     let summary = completed(2, &report.to_string()).unwrap();
+    assert!(visible_failure_pair(
+        report["tests"]["executed"][1]["status"].as_str().unwrap(),
+        report["tests"]["blocked"][0]["status"].as_str().unwrap(),
+    ));
     assert!(summary.contains("check: error (exit 2)"));
     assert!(summary.contains("error | verify.arithmetic | exit 1 | state/operation-1/result.json"));
     assert!(summary.contains("error | verify.spawn | no process receipt | /tests/executed/2"));

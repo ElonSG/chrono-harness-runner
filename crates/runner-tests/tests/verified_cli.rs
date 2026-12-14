@@ -3,6 +3,9 @@
 #[cfg(verus_keep_ghost)]
 #[path = "../../runner/src/verified_cli.rs"]
 mod policy;
+#[cfg(verus_keep_ghost)]
+#[path = "runtime_logging.rs"]
+mod runtime_logging;
 #[cfg(not(verus_keep_ghost))]
 use chrono_harness::verified_cli as policy;
 #[cfg(not(verus_keep_ghost))]
