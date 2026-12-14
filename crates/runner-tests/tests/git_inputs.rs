@@ -1048,6 +1048,51 @@ fn unit_registry_uses_the_producing_platform_at_both_endpoints() {
             assert!(answer.is_err());
         }
     }
+
+    // A v1 source selects by platform, even when the baseline still uses v2.
+    let mut by_platform = json!({"schema":"chrono-git-configs/v1",
+        "platforms":{"foreign-native":source_path}});
+    by_platform["platforms"][platform()] = json!(CONFIG);
+    select(&h, &by_platform);
+    let migrated = commit(&h);
+    let mut request = json!({"op":"unit-registry-snapshot","endpoint":"candidate",
+        "source_selection":selection,"source_binding":{"program":"git","sha256":"c".repeat(64)}});
+    request["source_selection"]["sha256"] =
+        json!(sha256(&fs::read(h.root.join(SELECTOR)).unwrap()));
+    let mut historical = request.clone();
+    historical["endpoint"] = json!("base");
+    let mut wrong_path = request.clone();
+    wrong_path["source_selection"]["config_path"] = json!(CONFIG);
+    let mut extra_path = historical.clone();
+    extra_path["source_selection"]["registry_path"] = json!(CONFIG);
+    let mut forged = request.clone();
+    forged["source_selection"]["sha256"] = json!("b".repeat(64));
+    let mut frames = Vec::new();
+    for frame in [
+        json!({"mode":"config","config":SELECTOR,"base":candidate,"candidate":migrated}),
+        request,
+        historical,
+        wrong_path,
+        extra_path,
+        forged,
+    ] {
+        serde_json::to_writer(&mut frames, &frame).unwrap();
+        frames.push(b'\n');
+    }
+    let mut output = Vec::new();
+    chrono_harness::git_facts_session::serve(&h.root, frames.as_slice(), &mut output).unwrap();
+    let replies: Vec<Result<Value, String>> = std::str::from_utf8(&output)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 6);
+    for reply in &replies[1..3] {
+        let snapshot = reply.as_ref().unwrap();
+        assert_eq!(snapshot["effective_path"], source_path);
+        assert_eq!(snapshot["selection"]["platform"], "foreign-native");
+    }
+    assert!(replies[3..].iter().all(Result::is_err));
 }
 
 #[cfg(test)]
