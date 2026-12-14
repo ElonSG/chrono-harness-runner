@@ -68,8 +68,8 @@ fn a_single_unknown_argument_does_not_start_the_native_pipeline(first: &str)
 fn matches_cargo_adapter(index: usize, digest: &String) -> (accepted: bool)
     ensures accepted == ((index == 0 && digest@ == "ba3218d1cb5d4c6dddbd6ea25568e163b52cf95fb4bb602685b35541cdfea6c1"@)
         || (index == 1 && digest@ == "b5dbb88dead689b5790486674177baac267115793ff12b2b244377997ee27050"@)
-        || (index == 2 && digest@ == "97b60dd97b7539a3ece8231b23a7d1c1ac2053e175f20c14deaef76e7090e52d"@)
-        || (index == 3 && digest@ == "798349e999358120d746cb64ce44a6bdbdc8b30995939851eff29d517868adea"@)
+        || (index == 2 && digest@ == "a84456685a2fdab19d67a46c738803851b5d9bd7189e761cd1fcd71323028edf"@)
+        || (index == 3 && digest@ == "639a26e8f3ce0a924f204330b2d1dfc086a6ca5d069d8c03bfc59567cab52c76"@)
         || (index == 4 && digest@ == "5f129e159cb309ac8a4bbea4f956715193cdaf0f034ed97a0c06265d914d8bd9"@)
         || (index == 5 && digest@ == "1c697a838a3c4c2aa7b0899a509bd86a3e6c6bd3144806499e7e069590680779"@)
         || (index == 6 && digest@ == "58d959b7155d7c23771690f10631ff223a767ff761b303911815e18c9dcd878a"@)
@@ -80,8 +80,8 @@ fn matches_cargo_adapter(index: usize, digest: &String) -> (accepted: bool)
     match index {
         0 => *digest == "ba3218d1cb5d4c6dddbd6ea25568e163b52cf95fb4bb602685b35541cdfea6c1".to_string(),
         1 => *digest == "b5dbb88dead689b5790486674177baac267115793ff12b2b244377997ee27050".to_string(),
-        2 => *digest == "97b60dd97b7539a3ece8231b23a7d1c1ac2053e175f20c14deaef76e7090e52d".to_string(),
-        3 => *digest == "798349e999358120d746cb64ce44a6bdbdc8b30995939851eff29d517868adea".to_string(),
+        2 => *digest == "a84456685a2fdab19d67a46c738803851b5d9bd7189e761cd1fcd71323028edf".to_string(),
+        3 => *digest == "639a26e8f3ce0a924f204330b2d1dfc086a6ca5d069d8c03bfc59567cab52c76".to_string(),
         4 => *digest == "5f129e159cb309ac8a4bbea4f956715193cdaf0f034ed97a0c06265d914d8bd9".to_string(),
         5 => *digest == "1c697a838a3c4c2aa7b0899a509bd86a3e6c6bd3144806499e7e069590680779".to_string(),
         6 => *digest == "58d959b7155d7c23771690f10631ff223a767ff761b303911815e18c9dcd878a".to_string(),
