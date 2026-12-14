@@ -304,8 +304,8 @@ pub(crate) fn identity_for_selection(
     })
 }
 
-/// Bind the source job's Git identity to the original candidate selector before
-/// allowing its declared registry path to select historical data.
+/// Bind the source job's selection to the original candidate before using its
+/// declared registry path to select historical data.
 #[cfg(not(verus_keep_ghost))]
 pub(crate) fn unit_target<'a>(
     entry: &str,
@@ -328,12 +328,24 @@ pub(crate) fn unit_target<'a>(
     let program = binding["program"]
         .as_str()
         .ok_or("unit Git program missing")?;
-    if !schema.has_identity()
+    if !schema.is_selector()
         || selection["schema"] != "chrono-git-config-selection/v1"
         || selection["path"] != entry
         || selection["sha256"] != sha256(selector_bytes)
-        || host["program"] != program
     {
+        return Err("unit Git binding differs from the fixed candidate selector".into());
+    }
+    if matches!(schema, GitConfigSchema::V1) {
+        if host.as_str() != Some(selected) || selection.get("registry_path").is_some() {
+            return Err("unit configuration path differs from its candidate platform".into());
+        }
+        return Ok(RegistryTarget {
+            path: selected,
+            platform: Some(platform),
+            sha256: None,
+        });
+    }
+    if host["program"] != program {
         return Err("unit Git binding differs from the fixed candidate selector".into());
     }
     identity_targets(host, schema.has_registry_path())?;
