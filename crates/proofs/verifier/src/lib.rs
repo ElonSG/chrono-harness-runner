@@ -413,8 +413,14 @@ pub open spec fn output_error(
         Some(value) => {
             if !valid_contract(contract) {
                 Some("E_VERUS_CONTRACT: version and commit must be nonempty"@)
-            } else if exit != 0 || process_failed || !verifier_arguments(args) {
-                Some("E_VERUS_RESULT: process or verifier arguments rejected"@)
+            } else if process_failed {
+                Some("E_VERUS_RESULT: process execution failed"@)
+            } else if !verifier_arguments(args) {
+                Some("E_VERUS_RESULT: verifier arguments rejected"@)
+            } else if decoded.is_some() && decoded.unwrap().verification.errors > 0 {
+                Some("E_VERUS_RESULT: proof errors reported"@)
+            } else if exit != 0 {
+                Some("E_VERUS_RESULT: nonzero process exit"@)
             } else {
                 match decoded {
                     None => Some("E_VERUS_RESULT: missing or malformed typed report"@),
@@ -442,8 +448,19 @@ pub fn admit_output(
         Ok(()) => {},
         Err(error) => { return Err(error); },
     }
-    if exit != 0 || process_failed || !canonical_verifier_arguments(args) {
-        return Err("E_VERUS_RESULT: process or verifier arguments rejected".to_string());
+    if process_failed {
+        return Err("E_VERUS_RESULT: process execution failed".to_string());
+    }
+    if !canonical_verifier_arguments(args) {
+        return Err("E_VERUS_RESULT: verifier arguments rejected".to_string());
+    }
+    if let Some(report) = decoded {
+        if report.verification.errors > 0 {
+            return Err("E_VERUS_RESULT: proof errors reported".to_string());
+        }
+    }
+    if exit != 0 {
+        return Err("E_VERUS_RESULT: nonzero process exit".to_string());
     }
     let report = match decoded {
         None => { return Err("E_VERUS_RESULT: missing or malformed typed report".to_string()); },

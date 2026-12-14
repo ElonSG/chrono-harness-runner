@@ -1,9 +1,33 @@
+#![allow(unexpected_cfgs)]
+#[cfg(verus_keep_ghost)]
+use super::policy as cli;
+#[cfg(not(verus_keep_ghost))]
+use chrono_harness::verified_cli as cli;
+#[cfg(not(verus_keep_ghost))]
+use verus_builtin_macros::verus;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+verus! {
+/// The process error and a subsequent blocked operation are both visible.
+pub(crate) fn visible_failure_pair(failed: &str, blocked: &str) -> (ok: bool)
+    ensures ok == ((failed@ == "failed"@ || failed@ == "error"@) && blocked@ == "blocked"@),
+{
+    cli::display_operation(failed) && failed != "blocked" && blocked == "blocked"
+        && cli::display_operation(blocked)
+}
+}
+
+#[cfg(not(verus_keep_ghost))]
 use serde_json::{Value, json};
+#[cfg(not(verus_keep_ghost))]
 use std::{fs, path::Path, process::Command};
 
+#[cfg(not(verus_keep_ghost))]
 fn binary() -> std::path::PathBuf {
     env!("CARGO_BIN_EXE_chrono-harness-test-cli").into()
 }
+#[cfg(not(verus_keep_ghost))]
 fn policy(root: &Path, max_bytes: u64) {
     fs::create_dir_all(root.join(".chrono-harness")).unwrap();
     fs::write(
@@ -261,6 +285,48 @@ fn public_compiler_query_preserves_owner_paths_and_rejects_missing_originals() {
         .map(|()| result)
     };
     assert_eq!(check(&valid).unwrap(), b"null");
+    // Capture Verus at the process boundary. The compiler checker receives
+    // exactly the mock's exit and stdout, independently of private stderr.
+    for (exit, stdout, expected) in [
+        (1, Vec::new(), Some("E_VERUS_RESULT: nonzero process exit")),
+        (
+            0,
+            b"invalid".to_vec(),
+            Some("E_VERUS_RESULT: missing or malformed typed report"),
+        ),
+        (0, serde_json::to_vec(&proof).unwrap(), None),
+    ] {
+        let mut request = serde_json::to_vec(&json!({"program":"verus","args":bound,
+            "env":{},"timeout_seconds":10,"output_limit_bytes":4096}))
+        .unwrap();
+        request.push(b'\n');
+        let mut response = Vec::new();
+        let stderr = b"private solver startup failure";
+        chrono_harness::command_stream::serve(
+            request.as_slice(),
+            &mut response,
+            |command, input, _| {
+                assert_eq!(command.program, "verus");
+                assert_eq!(json!(command.args), bound);
+                assert!(input.is_empty());
+                Ok((exit, stdout.clone(), stderr.to_vec()))
+            },
+        )
+        .unwrap();
+        let mut frames = response.splitn(2, |byte| *byte == b'\n');
+        let header: Value = serde_json::from_slice(frames.next().unwrap()).unwrap();
+        let (out, err) = frames
+            .next()
+            .unwrap()
+            .split_at(header["stdout_length"].as_u64().unwrap() as usize);
+        assert_eq!(out, stdout);
+        assert_eq!(err, stderr);
+        assert_eq!(header["exit_code"], exit);
+        let mut query = valid.clone();
+        query["exit"] = header["exit_code"].clone();
+        query["stdout"] = json!(out);
+        assert_eq!(check(&query).err().as_deref(), expected);
+    }
     let mut q = valid.clone();
     q["stdout"] = json!([0, 255]);
     q["dependency"] = Value::Null;
@@ -272,12 +338,39 @@ fn public_compiler_query_preserves_owner_paths_and_rejects_missing_originals() {
     q["process_failed"] = json!(true);
     assert_eq!(
         check(&q).unwrap_err(),
-        "E_VERUS_RESULT: process or verifier arguments rejected"
+        "E_VERUS_RESULT: process execution failed"
     );
     q["contract"]["commit"] = json!("");
     assert_eq!(
         check(&q).unwrap_err(),
         "E_VERUS_CONTRACT: version and commit must be nonempty"
+    );
+    q = valid.clone();
+    q["exit"] = json!(1);
+    assert_eq!(
+        check(&q).unwrap_err(),
+        "E_VERUS_RESULT: nonzero process exit"
+    );
+    let mut errors = proof.clone();
+    errors["verification-results"]["errors"] = json!(1);
+    errors["verification-results"]["success"] = json!(false);
+    q["stdout"] = json!(serde_json::to_vec(&errors).unwrap());
+    assert_eq!(
+        check(&q).unwrap_err(),
+        "E_VERUS_RESULT: proof errors reported"
+    );
+    q["argv"][1] = json!("--unexpected");
+    assert_eq!(
+        check(&q).unwrap_err(),
+        "E_VERUS_RESULT: verifier arguments rejected"
+    );
+    q = valid.clone();
+    let mut zero = proof.clone();
+    zero["verification-results"]["verified"] = json!(0);
+    q["stdout"] = json!(serde_json::to_vec(&zero).unwrap());
+    assert_eq!(
+        check(&q).unwrap_err(),
+        "E_VERUS_RESULT: incomplete, failed or mismatched verification"
     );
     q = valid.clone();
     q["dependency"] = Value::Null;
@@ -322,6 +415,91 @@ fn public_compiler_query_preserves_owner_paths_and_rejects_missing_originals() {
         serve("observed-tool-v1", raw.to_string().as_bytes(), Vec::new()).unwrap_err(),
         "tool resolution requires declared PATH"
     );
+}
+
+#[test]
+fn failed_verification_locates_original_without_disclosing_its_streams() {
+    use chrono_harness::verified_cli::completed;
+    let mock = |exit, error: &str| {
+        json!({
+            "operation":"verify.arithmetic", "status":"error", "error":error,
+            "receipt":{"process":{"exit_code":exit,"stderr":"GLIBC_2.38 private stderr",
+                "stdout":"private stdout","argv":["verus","private argv"]}},
+            "original":{"path":"state/operation-1/result.json"}
+        })
+    };
+    let mut report = json!({
+        "status":"error","report_path":"current.json","retained_report":"original.json",
+        "tests":{"executed":[
+            {"operation":"build","status":"passed"},
+            mock(1,"E_VERUS_RESULT: nonzero process exit"),
+            {"operation":"verify.spawn","status":"error","receipt":null,
+                "error":"E_PROCESS_SPAWN: private token"},
+            mock(0,"E_VERUS_RESULT: missing or malformed typed report"),
+            mock(0,"E_VERUS_RESULT: verifier arguments rejected"),
+            mock(0,"E_VERUS_RESULT: incomplete, failed or mismatched verification"),
+            mock(1,"E_VERUS_RESULT: private detail")],
+            "blocked":[{"operation":"package","status":"blocked","receipt":null}]}
+    });
+    let summary = completed(2, &report.to_string()).unwrap();
+    assert!(visible_failure_pair(
+        report["tests"]["executed"][1]["status"].as_str().unwrap(),
+        report["tests"]["blocked"][0]["status"].as_str().unwrap(),
+    ));
+    assert!(summary.contains("check: error (exit 2)"));
+    assert!(summary.contains("error | verify.arithmetic | exit 1 | state/operation-1/result.json"));
+    assert!(summary.contains("error | verify.spawn | no process receipt | /tests/executed/2"));
+    assert!(summary.contains("blocked | package | not run | /tests/blocked/0"));
+    assert!(summary.contains("missing or malformed typed report"));
+    assert!(summary.contains("verifier arguments rejected"));
+    assert!(summary.contains("incomplete, failed or mismatched verification"));
+    assert!(summary.ends_with("Original report: original.json\n"));
+    assert!(!summary.contains("private"));
+    assert!(!summary.contains("GLIBC"));
+    assert!(!summary.contains("build"));
+
+    report["tests"]["executed"][3]["original"]["path"] = json!("x".repeat(512));
+    report["judges"] = json!([{"id":"projects","state":"completed",
+        "response":{"status":"error","outputs":{"tests":report["tests"]}}}]);
+    chrono_harness::full::compact_scoped_report(&mut report).unwrap();
+    assert!(report.get("tests").is_none());
+    let compact = completed(2, &report.to_string()).unwrap();
+    assert!(compact.contains("state/operation-1/result.json"));
+    let restored = chrono_harness::full::expand_scoped_report(report).unwrap();
+    for (name, pointer) in [
+        ("verify.spawn", "/tests/executed/2"),
+        ("verify.arithmetic", "/tests/executed/3"),
+        ("package", "/tests/blocked/0"),
+    ] {
+        assert!(compact.contains(&format!("expand-scoped-report {pointer}")));
+        assert_eq!(restored.pointer(pointer).unwrap()["operation"], name);
+    }
+}
+
+#[test]
+fn many_failed_operations_keep_the_first_failure_and_a_bounded_summary() {
+    let mut rows = vec![
+        json!({"operation":"verify.other", "status":"failed",
+        "receipt":{"process":{"exit_code":1,"stderr":"x".repeat(1024)}}});
+        1000
+    ];
+    rows[0] = json!({"operation":"verify.first", "status":"error",
+        "receipt":{"process":{"exit_code":137,"exit_signal":9}},
+        "original":{"path":"x".repeat(512)}});
+    let report = json!({"status":"error","report_path":"original.json",
+        "tests":{"executed":rows}})
+    .to_string();
+    let start = std::time::Instant::now();
+    let summary = chrono_harness::verified_cli::completed(2, &report).unwrap();
+    eprintln!(
+        "1000 operations, {} input bytes, {} summary bytes, elapsed {:?}",
+        report.len(),
+        summary.len(),
+        start.elapsed()
+    );
+    assert!(summary.contains("verify.first | signal 9 | /tests/executed/0"));
+    assert!(summary.contains("988 diagnostic rows omitted"));
+    assert_eq!(summary.lines().count(), 15);
 }
 
 #[test]

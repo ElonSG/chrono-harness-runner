@@ -16,9 +16,10 @@ pub fn original_locator<'a>(retained: Option<&'a str>, report_path: Option<&'a s
 }
 
 pub fn display_operation(status: &str) -> (show: bool)
-    ensures show == (status@ == "failed"@ || status@ == "blocked"@),
+    ensures show == (status@ == "failed"@ || status@ == "error"@ || status@ == "blocked"@),
 {
-    identifiers::equal_text(status, "failed") || identifiers::equal_text(status, "blocked")
+    identifiers::equal_text(status, "failed") || identifiers::equal_text(status, "error")
+        || identifiers::equal_text(status, "blocked")
 }
 }
 
@@ -38,13 +39,16 @@ pub(crate) fn brief(text: &str) -> String {
 }
 
 // Deserialize only presentation fields from the existing serialized report.
-// Serde skips the receipts/graphs, so wrapping accepted evidence in a report
+// Serde skips the streams/graphs, so wrapping accepted evidence in a report
 // cannot introduce a second verdict-bearing recursion limit.
 #[cfg(not(verus_keep_ghost))]
 #[derive(serde::Deserialize)]
 struct Report {
     status: Option<String>,
     response: Option<Response>,
+    tests: Option<Operations>,
+    #[serde(default)]
+    derived_fields: Vec<String>,
     retained_report: Option<String>,
     report_path: Option<String>,
     transport_failure: Option<String>,
@@ -52,6 +56,58 @@ struct Report {
     #[serde(default)]
     judges: Vec<Judge>,
 }
+#[cfg(not(verus_keep_ghost))]
+#[derive(serde::Deserialize)]
+struct Operations {
+    #[serde(default)]
+    executed: Vec<Operation>,
+    #[serde(default)]
+    blocked: Vec<Operation>,
+}
+#[cfg(not(verus_keep_ghost))]
+#[derive(serde::Deserialize)]
+struct Operation {
+    status: String,
+    operation: String,
+    error: Option<String>,
+    receipt: Option<Receipt>,
+    original: Option<Original>,
+}
+#[cfg(not(verus_keep_ghost))]
+#[derive(serde::Deserialize)]
+struct Receipt {
+    process: Process,
+}
+#[cfg(not(verus_keep_ghost))]
+#[derive(serde::Deserialize)]
+struct Process {
+    exit_code: i32,
+    exit_signal: Option<i32>,
+}
+#[cfg(not(verus_keep_ghost))]
+#[derive(serde::Deserialize)]
+struct Original {
+    path: String,
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl Operation {
+    // Errors may embed a whole process. Only expose fixed verifier diagnostics.
+    fn diagnosis(&self) -> &str {
+        match self.error.as_deref() {
+            Some(
+                message @ ("E_VERUS_RESULT: process execution failed"
+                | "E_VERUS_RESULT: nonzero process exit"
+                | "E_VERUS_RESULT: verifier arguments rejected"
+                | "E_VERUS_RESULT: proof errors reported"
+                | "E_VERUS_RESULT: missing or malformed typed report"
+                | "E_VERUS_RESULT: incomplete, failed or mismatched verification"),
+            ) => message,
+            _ => "see original",
+        }
+    }
+}
+
 #[cfg(not(verus_keep_ghost))]
 #[derive(serde::Deserialize)]
 struct Response {
@@ -155,8 +211,16 @@ pub(crate) fn producer_cause(stderr: &str, stdout: &str) -> String {
 }
 
 #[cfg(not(verus_keep_ghost))]
-pub(crate) fn completed(code: u8, text: &str) -> Result<String, String> {
-    let report: Report = serde_json::from_str(text).map_err(|e| e.to_string())?;
+pub fn completed(code: u8, text: &str) -> Result<String, String> {
+    let mut report: Report = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    // Scoped publication may retain only the producer's compressed response.
+    let recover_tests =
+        code != 0 && report.tests.is_none() && report.derived_fields.iter().any(|k| k == "tests");
+    if recover_tests {
+        let mut expanded = crate::full::expand_scoped_report(crate::json(text.as_bytes())?)?;
+        report.tests =
+            serde_json::from_value(expanded["tests"].take()).map_err(|e| e.to_string())?;
+    }
     let path = original_locator(
         report.retained_report.as_deref(),
         report.report_path.as_deref(),
@@ -185,6 +249,36 @@ pub(crate) fn completed(code: u8, text: &str) -> Result<String, String> {
             out.push('\n');
         }
     };
+    if let Some(tests) = &report.tests {
+        for (group, operations) in [("executed", &tests.executed), ("blocked", &tests.blocked)] {
+            for (index, op) in operations.iter().enumerate() {
+                if !display_operation(&op.status) {
+                    continue;
+                }
+                let exit = match &op.receipt {
+                    Some(receipt) => match receipt.process.exit_signal {
+                        Some(signal) => format!("signal {signal}"),
+                        None => format!("exit {}", receipt.process.exit_code),
+                    },
+                    None if op.status == "blocked" => "not run".into(),
+                    None => "no process receipt".into(),
+                };
+                let prefix = if recover_tests {
+                    "expand-scoped-report "
+                } else {
+                    ""
+                };
+                let pointer = format!("{prefix}/tests/{group}/{index}");
+                let locator = op
+                    .original
+                    .as_ref()
+                    .map(|original| original.path.as_str())
+                    .filter(|p| !p.is_empty() && p.len() <= 240 && !p.chars().any(char::is_control))
+                    .unwrap_or(&pointer);
+                row(&[&op.status, &op.operation, &exit, locator, op.diagnosis()]);
+            }
+        }
+    }
     if let Some(failure) = &report.transport_failure {
         row(&["transport", failure]);
     }

@@ -3,6 +3,9 @@
 #[cfg(verus_keep_ghost)]
 #[path = "../../runner/src/verified_cli.rs"]
 mod policy;
+#[cfg(verus_keep_ghost)]
+#[path = "runtime_logging.rs"]
+mod runtime_logging;
 #[cfg(not(verus_keep_ghost))]
 use chrono_harness::verified_cli as policy;
 #[cfg(not(verus_keep_ghost))]
@@ -533,9 +536,10 @@ fn completed_projection_uses_the_exact_published_locator_if_present() {
 }
 
 #[cfg_attr(not(verus_keep_ghost), test)]
-fn the_short_console_preserves_only_failed_or_blocked_operation_rows() {
+fn the_short_console_preserves_failed_error_and_blocked_operation_rows() {
     proof {
         reveal_strlit("failed"); reveal_strlit("blocked"); reveal_strlit("passed");
+        reveal_strlit("error"); assert("error"@.len() == 5);
         reveal_strlit("fail"); reveal_strlit("blocked "); reveal_strlit("");
         assert("passed"@[0] == 'p'); assert("failed"@[0] == 'f');
         assert("blocked"@[0] == 'b'); assert("fail"@.len() == 4);
@@ -543,6 +547,7 @@ fn the_short_console_preserves_only_failed_or_blocked_operation_rows() {
         assert(""@.len() == 0); assert("failed"@.len() == 6); assert("blocked"@.len() == 7);
     }
     expect_true(policy::display_operation("failed"));
+    expect_true(policy::display_operation("error"));
     expect_true(policy::display_operation("blocked"));
     expect_true(!policy::display_operation("passed"));
     expect_true(!policy::display_operation("fail"));
