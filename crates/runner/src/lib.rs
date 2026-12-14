@@ -2299,7 +2299,7 @@ fn check_unmanaged(args: &[&str], entry: Value) -> Result<(u8, String), String> 
             Some(binding),
         )
         .map(|(code, report)| {
-            let console = match short_console::completed(code, &report) {
+            let console = match verified_cli::completed(code, &report) {
                 Ok(console) => console,
                 Err(projection_error) => {
                     short_console::projection_fallback(code, &report, &projection_error)
