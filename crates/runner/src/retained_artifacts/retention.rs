@@ -9,6 +9,25 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+/// Only the unsupported volume flag on the exact Data mount warrants a probe.
+pub fn probe_boot_data(errno: Option<i32>, einval: i32, data_mount: bool) -> (probe: bool)
+    ensures probe == (errno == Some(einval) && data_mount),
+{
+    match errno {
+        Some(code) => code == einval && data_mount,
+        None => false,
+    }
+}
+
+pub fn same_boot_data_device(pinned: Option<u64>, data: Option<u64>) -> (same: bool)
+    ensures same == (pinned.is_some() && pinned == data),
+{
+    match (pinned, data) {
+        (Some(dir), Some(root)) => dir == root,
+        _ => false,
+    }
+}
+
 /// Sealed recovery accounting alone never establishes domain completion.
 pub fn accounting_releases(completing: bool, sealed: bool) -> (released: bool)
     ensures released == (completing && sealed),
@@ -542,15 +561,20 @@ fn volume_attachment(directory: &Path) -> Result<Option<String>, String> {
         // Darwin 24.1 rejects ATTR_VOL_MOUNTEXTFLAGS. Only recognize the
         // boot Data mount when the pinned directory also shares its device.
         const DATA: &str = "/System/Volumes/Data";
-        if error.raw_os_error() == Some(libc::EINVAL)
-            && fs_info
-                .f_mntonname
-                .iter()
-                .map(|c| *c as u8)
-                .take(DATA.len() + 1)
-                .eq(DATA.bytes().chain([0]))
-            && matches!((file.metadata(), fs::symlink_metadata(DATA)),
-                (Ok(dir), Ok(data)) if data.is_dir() && dir.dev() == data.dev())
+        let data_mount = fs_info
+            .f_mntonname
+            .iter()
+            .map(|c| *c as u8)
+            .take(DATA.len() + 1)
+            .eq(DATA.bytes().chain([0]));
+        if probe_boot_data(error.raw_os_error(), libc::EINVAL, data_mount)
+            && same_boot_data_device(
+                file.metadata().ok().map(|dir| dir.dev()),
+                fs::symlink_metadata(DATA)
+                    .ok()
+                    .filter(|data| data.is_dir())
+                    .map(|data| data.dev()),
+            )
         {
             return Ok(None);
         }
