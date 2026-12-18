@@ -490,7 +490,7 @@ fn volume_attachment(_: &Path) -> Result<Option<String>, String> {
 fn volume_attachment(directory: &Path) -> Result<Option<String>, String> {
     use std::ffi::{CStr, c_char, c_void};
     use std::os::fd::AsRawFd;
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
@@ -538,10 +538,23 @@ fn volume_attachment(directory: &Path) -> Result<Option<String>, String> {
         )
     } != 0
     {
-        return Err(format!(
-            "retention volume flags: {}",
-            std::io::Error::last_os_error()
-        ));
+        let error = std::io::Error::last_os_error();
+        // Darwin 24.1 rejects ATTR_VOL_MOUNTEXTFLAGS. Only recognize the
+        // boot Data mount when the pinned directory also shares its device.
+        const DATA: &str = "/System/Volumes/Data";
+        if error.raw_os_error() == Some(libc::EINVAL)
+            && fs_info
+                .f_mntonname
+                .iter()
+                .map(|c| *c as u8)
+                .take(DATA.len() + 1)
+                .eq(DATA.bytes().chain([0]))
+            && matches!((file.metadata(), fs::symlink_metadata(DATA)),
+                (Ok(dir), Ok(data)) if data.is_dir() && dir.dev() == data.dev())
+        {
+            return Ok(None);
+        }
+        return Err(format!("retention volume flags: {error}"));
     }
     if flags[0] != 8 {
         return Err("retention volume flags unavailable".into());
